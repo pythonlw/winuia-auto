@@ -1,0 +1,12 @@
+*.pyc
+@AutomationLog.txt
+__pycache__
+*.egginfo
+source
+build
+dist
+publish_dist_*
+verification_dist_*
+*.egg-info
+src
+.idea
