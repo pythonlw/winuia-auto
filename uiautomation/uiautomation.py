@@ -17,6 +17,8 @@ import sys
 import time
 import datetime
 import json
+import math
+import random
 import re
 import shlex
 import struct
@@ -43,6 +45,13 @@ SEARCH_INTERVAL = 0.5  # search control interval seconds
 MAX_MOVE_SECOND = 1  # simulate mouse move or drag max seconds
 TIME_OUT_SECOND = 10
 OPERATION_WAIT_TIME = 0.5
+HUMAN_MOUSE_MOVE_SECONDS = (0.2, 1.2)
+HUMAN_MOUSE_CLICK_DELAY_SECONDS = (0.05, 0.3)
+HUMAN_MOUSE_HOLD_SECONDS = (0.04, 0.12)
+HUMAN_MOUSE_POINT_JITTER = 3
+HUMAN_KEY_INTERVAL_SECONDS = (0.05, 0.2)
+HUMAN_KEY_PUNCT_INTERVAL_SECONDS = (0.2, 0.5)
+HUMAN_SCROLL_INTERVAL_SECONDS = (0.1, 0.3)
 MAX_PATH = 260
 DEBUG_SEARCH_TIME = False
 DEBUG_EXIST_DISAPPEAR = False
@@ -1205,6 +1214,72 @@ def GetDoubleClickTime() -> int:
     return ctypes.windll.user32.GetDoubleClickTime()
 
 
+def _UseHumanLike(humanLike: Optional[bool]) -> bool:
+    return bool(humanLike)
+
+
+def _Clamp(value: Union[int, float], minValue: Union[int, float], maxValue: Union[int, float]) -> Union[int, float]:
+    return max(minValue, min(value, maxValue))
+
+
+def _RandomInRange(valueRange: Optional[Tuple[float, float]], defaultRange: Tuple[float, float]) -> float:
+    left, right = valueRange or defaultRange
+    if right < left:
+        left, right = right, left
+    return random.uniform(left, right)
+
+
+def _ResolveHumanDuration(duration: Optional[float],
+                          durationRange: Optional[Tuple[float, float]],
+                          defaultRange: Tuple[float, float]) -> Tuple[float, bool]:
+    """
+    Resolve a human-like movement duration.
+    duration: float, optional exact movement seconds.
+    durationRange: Tuple[float, float], optional random movement seconds.
+    defaultRange: Tuple[float, float], fallback random movement seconds.
+    Return Tuple[float, bool], resolved duration and whether it is exact.
+    """
+    if duration is not None:
+        return max(0.0, float(duration)), True
+    return _RandomInRange(durationRange, defaultRange), False
+
+
+def _EaseInOut(t: float) -> float:
+    return 0.5 - math.cos(_Clamp(t, 0.0, 1.0) * math.pi) / 2
+
+
+def _CubicBezierPoint(startX: float, startY: float, control1X: float, control1Y: float,
+                      control2X: float, control2Y: float, targetX: float, targetY: float,
+                      t: float) -> Tuple[float, float]:
+    oneMinusT = 1 - t
+    x = (oneMinusT ** 3 * startX +
+         3 * oneMinusT ** 2 * t * control1X +
+         3 * oneMinusT * t ** 2 * control2X +
+         t ** 3 * targetX)
+    y = (oneMinusT ** 3 * startY +
+         3 * oneMinusT ** 2 * t * control1Y +
+         3 * oneMinusT * t ** 2 * control2Y +
+         t ** 3 * targetY)
+    return x, y
+
+
+def _GetHumanKeyInterval(keyName: str, interval: float, intervalRange: Optional[Tuple[float, float]]) -> float:
+    if intervalRange:
+        return _RandomInRange(intervalRange, HUMAN_KEY_INTERVAL_SECONDS)
+    if keyName.upper() in ('ENTER', 'TAB'):
+        return _RandomInRange(HUMAN_KEY_PUNCT_INTERVAL_SECONDS, HUMAN_KEY_PUNCT_INTERVAL_SECONDS)
+    if len(keyName) == 1 and keyName in (' ', ',', '.', ';', ':', '!', '?'):
+        return _RandomInRange(HUMAN_KEY_PUNCT_INTERVAL_SECONDS, HUMAN_KEY_PUNCT_INTERVAL_SECONDS)
+    return _RandomInRange(HUMAN_KEY_INTERVAL_SECONDS, HUMAN_KEY_INTERVAL_SECONDS)
+
+
+def _TypoForChar(char: str) -> str:
+    if not char.isalpha():
+        return char
+    base = ord('a') if char.islower() else ord('A')
+    return chr(base + ((ord(char) - base + 1) % 26))
+
+
 def mouse_event(dwFlags: int, dx: int, dy: int, dwData: int, dwExtraInfo: int) -> None:
     """Compatibility wrapper for the deprecated Win32 mouse_event API."""
     SendInput(MouseInput(dx, dy, dwData, dwFlags))
@@ -1223,9 +1298,9 @@ def _SendMouseButtonUp(flag: int) -> int:
     return SendInput(MouseInput(0, 0, 0, flag))
 
 
-def _SendMouseButtonClick(downFlag: int, upFlag: int) -> int:
+def _SendMouseButtonClick(downFlag: int, upFlag: int, holdTime: Optional[float] = None) -> int:
     ret = _SendMouseButtonDown(downFlag)
-    time.sleep(0.05)
+    time.sleep(0.05 if holdTime is None else holdTime)
     return ret + _SendMouseButtonUp(upFlag)
 
 
@@ -1283,50 +1358,101 @@ def _PostMouseClick(handle: int, x: int, y: int, waitTime: float = OPERATION_WAI
     return moved and down and up
 
 
-def Click(x: int, y: int, waitTime: float = OPERATION_WAIT_TIME) -> None:
+def Click(x: int, y: int, waitTime: float = OPERATION_WAIT_TIME,
+          humanLike: Optional[bool] = None,
+          curveFunc: Optional[Callable[[int, int, int, int, float], Tuple[float, float]]] = None,
+          duration: Optional[float] = None,
+          durationRange: Optional[Tuple[float, float]] = None) -> None:
     """
     Simulate mouse click at point x, y.
     x: int.
     y: int.
     waitTime: float.
+    humanLike: bool, if True, move and click with human-like timing.
+    curveFunc: callable, optional custom curve for human-like movement.
+    duration: float, optional exact seconds for the mouse to reach x, y.
+    durationRange: Tuple[float, float], optional random movement seconds.
     """
-    SetCursorPos(x, y)
-    _SendMouseButtonClick(MouseEventFlag.LeftDown, MouseEventFlag.LeftUp)
+    if _UseHumanLike(humanLike):
+        MoveTo(x, y, waitTime=0, humanLike=True, curveFunc=curveFunc, duration=duration, durationRange=durationRange)
+        time.sleep(_RandomInRange(None, HUMAN_MOUSE_CLICK_DELAY_SECONDS))
+        _SendMouseButtonClick(MouseEventFlag.LeftDown, MouseEventFlag.LeftUp, _RandomInRange(None, HUMAN_MOUSE_HOLD_SECONDS))
+    else:
+        SetCursorPos(x, y)
+        _SendMouseButtonClick(MouseEventFlag.LeftDown, MouseEventFlag.LeftUp)
     time.sleep(waitTime)
 
 
-def MiddleClick(x: int, y: int, waitTime: float = OPERATION_WAIT_TIME) -> None:
+def MiddleClick(x: int, y: int, waitTime: float = OPERATION_WAIT_TIME,
+                humanLike: Optional[bool] = None,
+                curveFunc: Optional[Callable[[int, int, int, int, float], Tuple[float, float]]] = None,
+                duration: Optional[float] = None,
+                durationRange: Optional[Tuple[float, float]] = None) -> None:
     """
     Simulate mouse middle click at point x, y.
     x: int.
     y: int.
     waitTime: float.
+    humanLike: bool, if True, move and click with human-like timing.
+    curveFunc: callable, optional custom curve for human-like movement.
+    duration: float, optional exact seconds for the mouse to reach x, y.
+    durationRange: Tuple[float, float], optional random movement seconds.
     """
-    SetCursorPos(x, y)
-    _SendMouseButtonClick(MouseEventFlag.MiddleDown, MouseEventFlag.MiddleUp)
+    if _UseHumanLike(humanLike):
+        MoveTo(x, y, waitTime=0, humanLike=True, curveFunc=curveFunc, duration=duration, durationRange=durationRange)
+        time.sleep(_RandomInRange(None, HUMAN_MOUSE_CLICK_DELAY_SECONDS))
+        _SendMouseButtonClick(MouseEventFlag.MiddleDown, MouseEventFlag.MiddleUp, _RandomInRange(None, HUMAN_MOUSE_HOLD_SECONDS))
+    else:
+        SetCursorPos(x, y)
+        _SendMouseButtonClick(MouseEventFlag.MiddleDown, MouseEventFlag.MiddleUp)
     time.sleep(waitTime)
 
 
-def RightClick(x: int, y: int, waitTime: float = OPERATION_WAIT_TIME) -> None:
+def RightClick(x: int, y: int, waitTime: float = OPERATION_WAIT_TIME,
+               humanLike: Optional[bool] = None,
+               curveFunc: Optional[Callable[[int, int, int, int, float], Tuple[float, float]]] = None,
+               duration: Optional[float] = None,
+               durationRange: Optional[Tuple[float, float]] = None) -> None:
     """
     Simulate mouse right click at point x, y.
     x: int.
     y: int.
     waitTime: float.
+    humanLike: bool, if True, move and click with human-like timing.
+    curveFunc: callable, optional custom curve for human-like movement.
+    duration: float, optional exact seconds for the mouse to reach x, y.
+    durationRange: Tuple[float, float], optional random movement seconds.
     """
-    SetCursorPos(x, y)
-    _SendMouseButtonClick(MouseEventFlag.RightDown, MouseEventFlag.RightUp)
+    if _UseHumanLike(humanLike):
+        MoveTo(x, y, waitTime=0, humanLike=True, curveFunc=curveFunc, duration=duration, durationRange=durationRange)
+        time.sleep(_RandomInRange(None, HUMAN_MOUSE_CLICK_DELAY_SECONDS))
+        _SendMouseButtonClick(MouseEventFlag.RightDown, MouseEventFlag.RightUp, _RandomInRange(None, HUMAN_MOUSE_HOLD_SECONDS))
+    else:
+        SetCursorPos(x, y)
+        _SendMouseButtonClick(MouseEventFlag.RightDown, MouseEventFlag.RightUp)
     time.sleep(waitTime)
 
 
-def PressMouse(x: int, y: int, waitTime: float = OPERATION_WAIT_TIME) -> None:
+def PressMouse(x: int, y: int, waitTime: float = OPERATION_WAIT_TIME,
+               humanLike: Optional[bool] = None,
+               curveFunc: Optional[Callable[[int, int, int, int, float], Tuple[float, float]]] = None,
+               duration: Optional[float] = None,
+               durationRange: Optional[Tuple[float, float]] = None) -> None:
     """
     Press left mouse.
     x: int.
     y: int.
     waitTime: float.
+    humanLike: bool, if True, move and press with human-like timing.
+    curveFunc: callable, optional custom curve for human-like movement.
+    duration: float, optional exact seconds for the mouse to reach x, y.
+    durationRange: Tuple[float, float], optional random movement seconds.
     """
-    SetCursorPos(x, y)
+    if _UseHumanLike(humanLike):
+        MoveTo(x, y, waitTime=0, humanLike=True, curveFunc=curveFunc, duration=duration, durationRange=durationRange)
+        time.sleep(_RandomInRange(None, HUMAN_MOUSE_CLICK_DELAY_SECONDS))
+    else:
+        SetCursorPos(x, y)
     _SendMouseButtonDown(MouseEventFlag.LeftDown)
     time.sleep(waitTime)
 
@@ -1341,14 +1467,26 @@ def ReleaseMouse(waitTime: float = OPERATION_WAIT_TIME) -> None:
     time.sleep(waitTime)
 
 
-def RightPressMouse(x: int, y: int, waitTime: float = OPERATION_WAIT_TIME) -> None:
+def RightPressMouse(x: int, y: int, waitTime: float = OPERATION_WAIT_TIME,
+                    humanLike: Optional[bool] = None,
+                    curveFunc: Optional[Callable[[int, int, int, int, float], Tuple[float, float]]] = None,
+                    duration: Optional[float] = None,
+                    durationRange: Optional[Tuple[float, float]] = None) -> None:
     """
     Press right mouse.
     x: int.
     y: int.
     waitTime: float.
+    humanLike: bool, if True, move and press with human-like timing.
+    curveFunc: callable, optional custom curve for human-like movement.
+    duration: float, optional exact seconds for the mouse to reach x, y.
+    durationRange: Tuple[float, float], optional random movement seconds.
     """
-    SetCursorPos(x, y)
+    if _UseHumanLike(humanLike):
+        MoveTo(x, y, waitTime=0, humanLike=True, curveFunc=curveFunc, duration=duration, durationRange=durationRange)
+        time.sleep(_RandomInRange(None, HUMAN_MOUSE_CLICK_DELAY_SECONDS))
+    else:
+        SetCursorPos(x, y)
     _SendMouseButtonDown(MouseEventFlag.RightDown)
     time.sleep(waitTime)
 
@@ -1363,14 +1501,26 @@ def RightReleaseMouse(waitTime: float = OPERATION_WAIT_TIME) -> None:
     time.sleep(waitTime)
 
 
-def MiddlePressMouse(x: int, y: int, waitTime: float = OPERATION_WAIT_TIME) -> None:
+def MiddlePressMouse(x: int, y: int, waitTime: float = OPERATION_WAIT_TIME,
+                     humanLike: Optional[bool] = None,
+                     curveFunc: Optional[Callable[[int, int, int, int, float], Tuple[float, float]]] = None,
+                     duration: Optional[float] = None,
+                     durationRange: Optional[Tuple[float, float]] = None) -> None:
     """
     Press middle mouse.
     x: int.
     y: int.
     waitTime: float.
+    humanLike: bool, if True, move and press with human-like timing.
+    curveFunc: callable, optional custom curve for human-like movement.
+    duration: float, optional exact seconds for the mouse to reach x, y.
+    durationRange: Tuple[float, float], optional random movement seconds.
     """
-    SetCursorPos(x, y)
+    if _UseHumanLike(humanLike):
+        MoveTo(x, y, waitTime=0, humanLike=True, curveFunc=curveFunc, duration=duration, durationRange=durationRange)
+        time.sleep(_RandomInRange(None, HUMAN_MOUSE_CLICK_DELAY_SECONDS))
+    else:
+        SetCursorPos(x, y)
     _SendMouseButtonDown(MouseEventFlag.MiddleDown)
     time.sleep(waitTime)
 
@@ -1385,14 +1535,56 @@ def MiddleReleaseMouse(waitTime: float = OPERATION_WAIT_TIME) -> None:
     time.sleep(waitTime)
 
 
-def MoveTo(x: int, y: int, moveSpeed: float = 1, waitTime: float = OPERATION_WAIT_TIME) -> None:
+def MoveTo(x: int, y: int, moveSpeed: float = 1, waitTime: float = OPERATION_WAIT_TIME,
+           humanLike: Optional[bool] = None,
+           curveFunc: Optional[Callable[[int, int, int, int, float], Tuple[float, float]]] = None,
+           duration: Optional[float] = None,
+           durationRange: Optional[Tuple[float, float]] = None) -> None:
     """
     Simulate mouse move to point x, y from current cursor.
     x: int.
     y: int.
     moveSpeed: float, 1 normal speed, < 1 move slower, > 1 move faster.
     waitTime: float.
+    humanLike: bool, if True, use a cubic Bezier path with non-linear timing.
+    curveFunc: callable, optional custom curve for human-like movement. It
+        receives (startX, startY, targetX, targetY, t) and returns (x, y).
+    duration: float, optional exact seconds for the mouse to reach x, y.
+    durationRange: Tuple[float, float], optional random movement seconds.
     """
+    if _UseHumanLike(humanLike):
+        startX, startY = GetCursorPos()
+        distance = math.hypot(x - startX, y - startY)
+        if distance <= 1:
+            SetCursorPos(x, y)
+            time.sleep(waitTime)
+            return
+        steps = max(20, min(160, int(distance / 12)))
+        moveDuration, exactDuration = _ResolveHumanDuration(duration, durationRange, HUMAN_MOUSE_MOVE_SECONDS)
+        if moveSpeed > 0 and not exactDuration:
+            moveDuration = moveDuration / moveSpeed
+        interval = moveDuration / steps if exactDuration else max(0.001, moveDuration / steps)
+
+        control1X = startX + (x - startX) * random.uniform(0.1, 0.4) + random.randint(-50, 50)
+        control1Y = startY + (y - startY) * random.uniform(0.1, 0.4) + random.randint(-50, 50)
+        control2X = startX + (x - startX) * random.uniform(0.6, 0.9) + random.randint(-30, 30)
+        control2Y = startY + (y - startY) * random.uniform(0.6, 0.9) + random.randint(-30, 30)
+
+        for i in range(1, steps + 1):
+            t = _EaseInOut(i / steps)
+            if curveFunc:
+                cx, cy = curveFunc(startX, startY, x, y, t)
+            else:
+                cx, cy = _CubicBezierPoint(startX, startY, control1X, control1Y, control2X, control2Y, x, y, t)
+            if i > steps * 0.8 and i < steps:
+                cx += random.uniform(-1.5, 1.5)
+                cy += random.uniform(-1.5, 1.5)
+            SetCursorPos(int(round(cx)), int(round(cy)))
+            time.sleep(interval if exactDuration else interval * random.uniform(0.7, 1.3))
+        SetCursorPos(x, y)
+        time.sleep(waitTime)
+        return
+
     if moveSpeed <= 0:
         moveTime = 0.
     else:
@@ -1425,7 +1617,11 @@ def MoveTo(x: int, y: int, moveSpeed: float = 1, waitTime: float = OPERATION_WAI
     time.sleep(waitTime)
 
 
-def DragDrop(x1: int, y1: int, x2: int, y2: int, moveSpeed: float = 1, waitTime: float = OPERATION_WAIT_TIME) -> None:
+def DragDrop(x1: int, y1: int, x2: int, y2: int, moveSpeed: float = 1, waitTime: float = OPERATION_WAIT_TIME,
+             humanLike: Optional[bool] = None,
+             curveFunc: Optional[Callable[[int, int, int, int, float], Tuple[float, float]]] = None,
+             duration: Optional[float] = None,
+             durationRange: Optional[Tuple[float, float]] = None) -> None:
     """
     Simulate mouse left button drag from point x1, y1 drop to point x2, y2.
     x1: int.
@@ -1434,13 +1630,21 @@ def DragDrop(x1: int, y1: int, x2: int, y2: int, moveSpeed: float = 1, waitTime:
     y2: int.
     moveSpeed: float, 1 normal speed, < 1 move slower, > 1 move faster.
     waitTime: float.
+    humanLike: bool, if True, use human-like movement.
+    curveFunc: callable, optional custom curve for human-like movement.
+    duration: float, optional exact seconds for each mouse movement segment.
+    durationRange: Tuple[float, float], optional random movement seconds.
     """
-    PressMouse(x1, y1, 0.05)
-    MoveTo(x2, y2, moveSpeed, 0.05)
+    PressMouse(x1, y1, 0.05, humanLike=humanLike, curveFunc=curveFunc, duration=duration, durationRange=durationRange)
+    MoveTo(x2, y2, moveSpeed, 0.05, humanLike=humanLike, curveFunc=curveFunc, duration=duration, durationRange=durationRange)
     ReleaseMouse(waitTime)
 
 
-def RightDragDrop(x1: int, y1: int, x2: int, y2: int, moveSpeed: float = 1, waitTime: float = OPERATION_WAIT_TIME) -> None:
+def RightDragDrop(x1: int, y1: int, x2: int, y2: int, moveSpeed: float = 1, waitTime: float = OPERATION_WAIT_TIME,
+                  humanLike: Optional[bool] = None,
+                  curveFunc: Optional[Callable[[int, int, int, int, float], Tuple[float, float]]] = None,
+                  duration: Optional[float] = None,
+                  durationRange: Optional[Tuple[float, float]] = None) -> None:
     """
     Simulate mouse right button drag from point x1, y1 drop to point x2, y2.
     x1: int.
@@ -1449,13 +1653,21 @@ def RightDragDrop(x1: int, y1: int, x2: int, y2: int, moveSpeed: float = 1, wait
     y2: int.
     moveSpeed: float, 1 normal speed, < 1 move slower, > 1 move faster.
     waitTime: float.
+    humanLike: bool, if True, use human-like movement.
+    curveFunc: callable, optional custom curve for human-like movement.
+    duration: float, optional exact seconds for each mouse movement segment.
+    durationRange: Tuple[float, float], optional random movement seconds.
     """
-    RightPressMouse(x1, y1, 0.05)
-    MoveTo(x2, y2, moveSpeed, 0.05)
+    RightPressMouse(x1, y1, 0.05, humanLike=humanLike, curveFunc=curveFunc, duration=duration, durationRange=durationRange)
+    MoveTo(x2, y2, moveSpeed, 0.05, humanLike=humanLike, curveFunc=curveFunc, duration=duration, durationRange=durationRange)
     RightReleaseMouse(waitTime)
 
 
-def MiddleDragDrop(x1: int, y1: int, x2: int, y2: int, moveSpeed: float = 1, waitTime: float = OPERATION_WAIT_TIME) -> None:
+def MiddleDragDrop(x1: int, y1: int, x2: int, y2: int, moveSpeed: float = 1, waitTime: float = OPERATION_WAIT_TIME,
+                   humanLike: Optional[bool] = None,
+                   curveFunc: Optional[Callable[[int, int, int, int, float], Tuple[float, float]]] = None,
+                   duration: Optional[float] = None,
+                   durationRange: Optional[Tuple[float, float]] = None) -> None:
     """
     Simulate mouse middle button drag from point x1, y1 drop to point x2, y2.
     x1: int.
@@ -1464,35 +1676,45 @@ def MiddleDragDrop(x1: int, y1: int, x2: int, y2: int, moveSpeed: float = 1, wai
     y2: int.
     moveSpeed: float, 1 normal speed, < 1 move slower, > 1 move faster.
     waitTime: float.
+    humanLike: bool, if True, use human-like movement.
+    curveFunc: callable, optional custom curve for human-like movement.
+    duration: float, optional exact seconds for each mouse movement segment.
+    durationRange: Tuple[float, float], optional random movement seconds.
     """
-    MiddlePressMouse(x1, y1, 0.05)
-    MoveTo(x2, y2, moveSpeed, 0.05)
+    MiddlePressMouse(x1, y1, 0.05, humanLike=humanLike, curveFunc=curveFunc, duration=duration, durationRange=durationRange)
+    MoveTo(x2, y2, moveSpeed, 0.05, humanLike=humanLike, curveFunc=curveFunc, duration=duration, durationRange=durationRange)
     MiddleReleaseMouse(waitTime)
 
 
-def WheelDown(wheelTimes: int = 1, interval: float = 0.05, waitTime: float = OPERATION_WAIT_TIME) -> None:
+def WheelDown(wheelTimes: int = 1, interval: float = 0.05, waitTime: float = OPERATION_WAIT_TIME,
+              humanLike: Optional[bool] = None,
+              intervalRange: Optional[Tuple[float, float]] = None) -> None:
     """
     Simulate mouse wheel down.
     wheelTimes: int.
     interval: float.
     waitTime: float.
     """
+    useHumanLike = _UseHumanLike(humanLike)
     for _i in range(wheelTimes):
         _SendMouseWheel(-WHEEL_DELTA)
-        time.sleep(interval)
+        time.sleep(_RandomInRange(intervalRange, HUMAN_SCROLL_INTERVAL_SECONDS) if useHumanLike else interval)
     time.sleep(waitTime)
 
 
-def WheelUp(wheelTimes: int = 1, interval: float = 0.05, waitTime: float = OPERATION_WAIT_TIME) -> None:
+def WheelUp(wheelTimes: int = 1, interval: float = 0.05, waitTime: float = OPERATION_WAIT_TIME,
+            humanLike: Optional[bool] = None,
+            intervalRange: Optional[Tuple[float, float]] = None) -> None:
     """
     Simulate mouse wheel up.
     wheelTimes: int.
     interval: float.
     waitTime: float.
     """
+    useHumanLike = _UseHumanLike(humanLike)
     for _i in range(wheelTimes):
         _SendMouseWheel(WHEEL_DELTA)
-        time.sleep(interval)
+        time.sleep(_RandomInRange(intervalRange, HUMAN_SCROLL_INTERVAL_SECONDS) if useHumanLike else interval)
     time.sleep(waitTime)
 
 
@@ -2068,7 +2290,11 @@ def SendUnicodeChar(char: str, charMode: bool = True) -> int:
 
 
 
-def SendKeys(text: str, interval: float = 0.01, waitTime: float = OPERATION_WAIT_TIME, charMode: bool = True, debug: bool = False) -> None:
+def SendKeys(text: str, interval: float = 0.01, waitTime: float = OPERATION_WAIT_TIME,
+             charMode: bool = True, debug: bool = False,
+             humanLike: Optional[bool] = None,
+             intervalRange: Optional[Tuple[float, float]] = None,
+             errorRate: float = 0.0) -> None:
     """
     Simulate typing keys on keyboard.
     text: str, keys to type.
@@ -2076,6 +2302,9 @@ def SendKeys(text: str, interval: float = 0.01, waitTime: float = OPERATION_WAIT
     waitTime: float.
     charMode: bool, if False, the text typed is depend on the input method if a input method is on.
     debug: bool, if True, print the keys.
+    humanLike: bool, if True, use random key intervals.
+    intervalRange: Tuple[float, float], optional random interval range for humanLike.
+    errorRate: float, low probability typo simulation for plain alphabetic characters.
     Examples:
     {Ctrl}, {Delete} ... are special keys' name in SpecialKeyNames.
     SendKeys('{Ctrl}a{Delete}{Ctrl}v{Ctrl}s{Ctrl}{Shift}s{Win}e{PageDown}') #press Ctrl+a, Delete, Ctrl+v, Ctrl+s, Ctrl+Shift+s, Win+e, PageDown
@@ -2208,27 +2437,36 @@ def SendKeys(text: str, interval: float = 0.01, waitTime: float = OPERATION_WAIT
         if i >= length:
             break
     hotkeyInterval = 0.01
+    useHumanLike = _UseHumanLike(humanLike)
     for i, key in enumerate(keys):
         if key[1] == 'UnicodeChar':
+            if useHumanLike and errorRate > 0 and len(key[0]) == 1 and key[0].isalpha() and random.random() < errorRate:
+                SendUnicodeChar(_TypoForChar(key[0]), charMode)
+                time.sleep(_RandomInRange(intervalRange, HUMAN_KEY_INTERVAL_SECONDS))
+                SendKeys('{BackSpace}', interval, 0, charMode, debug, humanLike=False)
+                time.sleep(_RandomInRange(intervalRange, HUMAN_KEY_INTERVAL_SECONDS))
             SendUnicodeChar(key[0], charMode)
-            time.sleep(interval)
+            sleepInterval = _GetHumanKeyInterval(key[0], interval, intervalRange) if useHumanLike else interval
+            time.sleep(sleepInterval)
             if debug:
-                Logger.ColorfullyWrite('<Color=DarkGreen>{}</Color>, sleep({})\n'.format(printKeys[i], interval), writeToFile=False)
+                Logger.ColorfullyWrite('<Color=DarkGreen>{}</Color>, sleep({})\n'.format(printKeys[i], sleepInterval), writeToFile=False)
         else:
             scanCode = _VKtoSC(key[0])
             SendInput(KeyboardInput(key[0], scanCode, key[1]))
             if debug:
                 Logger.Write(printKeys[i], ConsoleColor.DarkGreen, writeToFile=False)
             if i + 1 == len(keys):
-                time.sleep(interval)
+                sleepInterval = _GetHumanKeyInterval(str(printKeys[i][0]), interval, intervalRange) if useHumanLike else interval
+                time.sleep(sleepInterval)
                 if debug:
-                    Logger.Write(', sleep({})\n'.format(interval), writeToFile=False)
+                    Logger.Write(', sleep({})\n'.format(sleepInterval), writeToFile=False)
             else:
                 if key[1] & KeyboardEventFlag.KeyUp:
                     if keys[i + 1][1] == 'UnicodeChar' or keys[i + 1][1] & KeyboardEventFlag.KeyUp == 0:
-                        time.sleep(interval)
+                        sleepInterval = _GetHumanKeyInterval(str(printKeys[i][0]), interval, intervalRange) if useHumanLike else interval
+                        time.sleep(sleepInterval)
                         if debug:
-                            Logger.Write(', sleep({})\n'.format(interval), writeToFile=False)
+                            Logger.Write(', sleep({})\n'.format(sleepInterval), writeToFile=False)
                     else:
                         time.sleep(hotkeyInterval)  # must sleep for a while, otherwise combined keys may not be caught
                         if debug:
@@ -7030,7 +7268,14 @@ class Control():
             hitControl = hitControl.GetParentControl()
         return False
 
-    def MoveCursorToInnerPos(self, x: Optional[int] = None, y: Optional[int] = None, ratioX: float = 0.5, ratioY: float = 0.5, simulateMove: bool = True) -> Optional[Tuple[int, int]]:
+    def MoveCursorToInnerPos(self, x: Optional[int] = None, y: Optional[int] = None,
+                             ratioX: float = 0.5, ratioY: float = 0.5,
+                             simulateMove: bool = True,
+                             humanLike: Optional[bool] = None,
+                             curveFunc: Optional[Callable[[int, int, int, int, float], Tuple[float, float]]] = None,
+                             duration: Optional[float] = None,
+                             durationRange: Optional[Tuple[float, float]] = None,
+                             jitter: Optional[int] = None) -> Optional[Tuple[int, int]]:
         """
         Move cursor to control's internal position, default to center.
         x: int, if < 0, move to self.BoundingRectangle.right + x, if not None, ignore ratioX.
@@ -7038,6 +7283,11 @@ class Control():
         ratioX: float.
         ratioY: float.
         simulateMove: bool.
+        humanLike: bool, if True, use human-like movement when simulateMove is True.
+        curveFunc: callable, optional custom curve for human-like movement.
+        duration: float, optional exact seconds for the mouse to reach the target point.
+        durationRange: Tuple[float, float], optional random movement seconds.
+        jitter: int, optional random offset in pixels for human-like target points.
         Return Tuple[int, int], two ints tuple (x, y), the cursor positon relative to screen(0, 0)
             after moving or None if control's width or height is 0.
         """
@@ -7054,8 +7304,16 @@ class Control():
             y = rect.top + int(rect.height() * ratioY)
         else:
             y = (rect.top if y >= 0 else rect.bottom) + y
+        if _UseHumanLike(humanLike):
+            jitterValue = HUMAN_MOUSE_POINT_JITTER if jitter is None else max(0, jitter)
+            if jitterValue:
+                x += random.randint(-jitterValue, jitterValue)
+                y += random.randint(-jitterValue, jitterValue)
+                x = int(_Clamp(x, rect.left + 1, rect.right - 1))
+                y = int(_Clamp(y, rect.top + 1, rect.bottom - 1))
         if simulateMove and MAX_MOVE_SECOND > 0:
-            MoveTo(x, y, waitTime=0)
+            MoveTo(x, y, waitTime=0, humanLike=humanLike, curveFunc=curveFunc,
+                   duration=duration, durationRange=durationRange)
         else:
             SetCursorPos(x, y)
         return x, y
@@ -7069,7 +7327,12 @@ class Control():
 
     def Click(self, x: Optional[int] = None, y: Optional[int] = None, ratioX: float = 0.5, ratioY: float = 0.5,
               simulateMove: bool = True, waitTime: float = OPERATION_WAIT_TIME,
-              ensureVisible: bool = False, checkClickable: bool = False, raiseException: bool = False) -> None:
+              ensureVisible: bool = False, checkClickable: bool = False, raiseException: bool = False,
+              humanLike: Optional[bool] = None,
+              curveFunc: Optional[Callable[[int, int, int, int, float], Tuple[float, float]]] = None,
+              duration: Optional[float] = None,
+              durationRange: Optional[Tuple[float, float]] = None,
+              jitter: Optional[int] = None) -> None:
         """
         x: int, if < 0, click self.BoundingRectangle.right + x, if not None, ignore ratioX.
         y: int, if < 0, click self.BoundingRectangle.bottom + y, if not None, ignore ratioY.
@@ -7080,6 +7343,11 @@ class Control():
         ensureVisible: bool, try ScrollIntoView before clicking.
         checkClickable: bool, check visibility and occlusion before clicking.
         raiseException: bool, raise RuntimeError instead of only logging when checkClickable fails.
+        humanLike: bool, if True, use human-like movement and click timing.
+        curveFunc: callable, optional custom curve for human-like movement.
+        duration: float, optional exact seconds for the mouse to reach this control.
+        durationRange: Tuple[float, float], optional random movement seconds.
+        jitter: int, optional random offset in pixels for human-like target points.
 
         Click(), Click(ratioX=0.5, ratioY=0.5): click center.
         Click(10, 10): click left+10, top+10.
@@ -7087,7 +7355,10 @@ class Control():
         """
         if ensureVisible:
             self.ScrollIntoView(waitTime=0.1)
-        point = self.MoveCursorToInnerPos(x, y, ratioX, ratioY, simulateMove)
+        useHumanLike = _UseHumanLike(humanLike)
+        point = self.MoveCursorToInnerPos(x, y, ratioX, ratioY, simulateMove,
+                                          humanLike=humanLike, curveFunc=curveFunc,
+                                          duration=duration, durationRange=durationRange, jitter=jitter)
         if point:
             if checkClickable and not self.IsClickable(point[0], point[1], ratioX, ratioY, ensureVisible=False):
                 message = "Control is not clickable at ({}, {}). SearchProperties: {}".format(point[0], point[1], self.GetSearchPropertiesStr())
@@ -7095,11 +7366,21 @@ class Control():
                 if raiseException:
                     raise RuntimeError(message)
                 return
-            Click(point[0], point[1], waitTime)
+            if useHumanLike and simulateMove:
+                time.sleep(_RandomInRange(None, HUMAN_MOUSE_CLICK_DELAY_SECONDS))
+                _SendMouseButtonClick(MouseEventFlag.LeftDown, MouseEventFlag.LeftUp, _RandomInRange(None, HUMAN_MOUSE_HOLD_SECONDS))
+                time.sleep(waitTime)
+            else:
+                Click(point[0], point[1], waitTime)
 
     def SafeClick(self, x: Optional[int] = None, y: Optional[int] = None, ratioX: float = 0.5, ratioY: float = 0.5,
                   simulateMove: bool = True, waitTime: float = OPERATION_WAIT_TIME,
-                  raiseException: bool = True, preferInvoke: bool = True) -> None:
+                  raiseException: bool = True, preferInvoke: bool = True,
+                  humanLike: Optional[bool] = None,
+                  curveFunc: Optional[Callable[[int, int, int, int, float], Tuple[float, float]]] = None,
+                  duration: Optional[float] = None,
+                  durationRange: Optional[Tuple[float, float]] = None,
+                  jitter: Optional[int] = None) -> None:
         """
         Click safely.
 
@@ -7111,8 +7392,12 @@ class Control():
 
         preferInvoke: bool, try InvokePattern before physical mouse click when no
         explicit click position is passed.
+        humanLike: bool, if True, skip silent invoke and use physical mouse click.
+        duration: float, optional exact seconds for the mouse to reach this control.
+        durationRange: Tuple[float, float], optional random movement seconds.
         """
-        if preferInvoke and x is None and y is None and ratioX == 0.5 and ratioY == 0.5:
+        useHumanLike = _UseHumanLike(humanLike)
+        if preferInvoke and not useHumanLike and x is None and y is None and ratioX == 0.5 and ratioY == 0.5:
             try:
                 pattern = self.GetInvokePattern()
                 if pattern and pattern.Invoke(waitTime=waitTime):
@@ -7121,9 +7406,18 @@ class Control():
                 if raiseException:
                     Logger.WriteLine("InvokePattern failed before SafeClick fallback: {}".format(ex), ConsoleColor.Yellow)
 
-        self.Click(x, y, ratioX, ratioY, simulateMove, waitTime, ensureVisible=True, checkClickable=True, raiseException=raiseException)
+        self.Click(x, y, ratioX, ratioY, simulateMove, waitTime, ensureVisible=True,
+                   checkClickable=True, raiseException=raiseException,
+                   humanLike=humanLike, curveFunc=curveFunc,
+                   duration=duration, durationRange=durationRange, jitter=jitter)
 
-    def MiddleClick(self, x: Optional[int] = None, y: Optional[int] = None, ratioX: float = 0.5, ratioY: float = 0.5, simulateMove: bool = True, waitTime: float = OPERATION_WAIT_TIME) -> None:
+    def MiddleClick(self, x: Optional[int] = None, y: Optional[int] = None, ratioX: float = 0.5, ratioY: float = 0.5,
+                    simulateMove: bool = True, waitTime: float = OPERATION_WAIT_TIME,
+                    humanLike: Optional[bool] = None,
+                    curveFunc: Optional[Callable[[int, int, int, int, float], Tuple[float, float]]] = None,
+                    duration: Optional[float] = None,
+                    durationRange: Optional[Tuple[float, float]] = None,
+                    jitter: Optional[int] = None) -> None:
         """
         x: int, if < 0, middle click self.BoundingRectangle.right + x, if not None, ignore ratioX.
         y: int, if < 0, middle click self.BoundingRectangle.bottom + y, if not None, ignore ratioY.
@@ -7136,11 +7430,25 @@ class Control():
         MiddleClick(10, 10): middle click left+10, top+10.
         MiddleClick(-10, -10): middle click right-10, bottom-10.
         """
-        point = self.MoveCursorToInnerPos(x, y, ratioX, ratioY, simulateMove)
+        useHumanLike = _UseHumanLike(humanLike)
+        point = self.MoveCursorToInnerPos(x, y, ratioX, ratioY, simulateMove,
+                                          humanLike=humanLike, curveFunc=curveFunc,
+                                          duration=duration, durationRange=durationRange, jitter=jitter)
         if point:
-            MiddleClick(point[0], point[1], waitTime)
+            if useHumanLike and simulateMove:
+                time.sleep(_RandomInRange(None, HUMAN_MOUSE_CLICK_DELAY_SECONDS))
+                _SendMouseButtonClick(MouseEventFlag.MiddleDown, MouseEventFlag.MiddleUp, _RandomInRange(None, HUMAN_MOUSE_HOLD_SECONDS))
+                time.sleep(waitTime)
+            else:
+                MiddleClick(point[0], point[1], waitTime)
 
-    def RightClick(self, x: Optional[int] = None, y: Optional[int] = None, ratioX: float = 0.5, ratioY: float = 0.5, simulateMove: bool = True, waitTime: float = OPERATION_WAIT_TIME) -> None:
+    def RightClick(self, x: Optional[int] = None, y: Optional[int] = None, ratioX: float = 0.5, ratioY: float = 0.5,
+                   simulateMove: bool = True, waitTime: float = OPERATION_WAIT_TIME,
+                   humanLike: Optional[bool] = None,
+                   curveFunc: Optional[Callable[[int, int, int, int, float], Tuple[float, float]]] = None,
+                   duration: Optional[float] = None,
+                   durationRange: Optional[Tuple[float, float]] = None,
+                   jitter: Optional[int] = None) -> None:
         """
         x: int, if < 0, right click self.BoundingRectangle.right + x, if not None, ignore ratioX.
         y: int, if < 0, right click self.BoundingRectangle.bottom + y, if not None, ignore ratioY.
@@ -7153,11 +7461,25 @@ class Control():
         RightClick(10, 10): right click left+10, top+10.
         RightClick(-10, -10): right click right-10, bottom-10.
         """
-        point = self.MoveCursorToInnerPos(x, y, ratioX, ratioY, simulateMove)
+        useHumanLike = _UseHumanLike(humanLike)
+        point = self.MoveCursorToInnerPos(x, y, ratioX, ratioY, simulateMove,
+                                          humanLike=humanLike, curveFunc=curveFunc,
+                                          duration=duration, durationRange=durationRange, jitter=jitter)
         if point:
-            RightClick(point[0], point[1], waitTime)
+            if useHumanLike and simulateMove:
+                time.sleep(_RandomInRange(None, HUMAN_MOUSE_CLICK_DELAY_SECONDS))
+                _SendMouseButtonClick(MouseEventFlag.RightDown, MouseEventFlag.RightUp, _RandomInRange(None, HUMAN_MOUSE_HOLD_SECONDS))
+                time.sleep(waitTime)
+            else:
+                RightClick(point[0], point[1], waitTime)
 
-    def DoubleClick(self, x: Optional[int] = None, y: Optional[int] = None, ratioX: float = 0.5, ratioY: float = 0.5, simulateMove: bool = True, waitTime: float = OPERATION_WAIT_TIME) -> None:
+    def DoubleClick(self, x: Optional[int] = None, y: Optional[int] = None, ratioX: float = 0.5, ratioY: float = 0.5,
+                    simulateMove: bool = True, waitTime: float = OPERATION_WAIT_TIME,
+                    humanLike: Optional[bool] = None,
+                    curveFunc: Optional[Callable[[int, int, int, int, float], Tuple[float, float]]] = None,
+                    duration: Optional[float] = None,
+                    durationRange: Optional[Tuple[float, float]] = None,
+                    jitter: Optional[int] = None) -> None:
         """
         x: int, if < 0, right click self.BoundingRectangle.right + x, if not None, ignore ratioX.
         y: int, if < 0, right click self.BoundingRectangle.bottom + y, if not None, ignore ratioY.
@@ -7170,11 +7492,29 @@ class Control():
         DoubleClick(10, 10): double click left+10, top+10.
         DoubleClick(-10, -10): double click right-10, bottom-10.
         """
-        x, y = self.MoveCursorToInnerPos(x, y, ratioX, ratioY, simulateMove)
-        Click(x, y, GetDoubleClickTime() * 1.0 / 2000)
-        Click(x, y, waitTime)
+        useHumanLike = _UseHumanLike(humanLike)
+        point = self.MoveCursorToInnerPos(x, y, ratioX, ratioY, simulateMove,
+                                          humanLike=humanLike, curveFunc=curveFunc,
+                                          duration=duration, durationRange=durationRange, jitter=jitter)
+        if point:
+            x, y = point
+            doubleClickInterval = _RandomInRange((0.08, GetDoubleClickTime() / 1000.0), (0.08, 0.25)) if useHumanLike else GetDoubleClickTime() * 1.0 / 2000
+            if useHumanLike and simulateMove:
+                time.sleep(_RandomInRange(None, HUMAN_MOUSE_CLICK_DELAY_SECONDS))
+                _SendMouseButtonClick(MouseEventFlag.LeftDown, MouseEventFlag.LeftUp, _RandomInRange(None, HUMAN_MOUSE_HOLD_SECONDS))
+                time.sleep(doubleClickInterval)
+                _SendMouseButtonClick(MouseEventFlag.LeftDown, MouseEventFlag.LeftUp, _RandomInRange(None, HUMAN_MOUSE_HOLD_SECONDS))
+                time.sleep(waitTime)
+            else:
+                Click(x, y, doubleClickInterval)
+                Click(x, y, waitTime)
 
-    def DragDrop(self, x1: int, y1: int, x2: int, y2: int, moveSpeed: float = 1, waitTime: float = OPERATION_WAIT_TIME) -> None:
+    def DragDrop(self, x1: int, y1: int, x2: int, y2: int, moveSpeed: float = 1,
+                 waitTime: float = OPERATION_WAIT_TIME,
+                 humanLike: Optional[bool] = None,
+                 curveFunc: Optional[Callable[[int, int, int, int, float], Tuple[float, float]]] = None,
+                 duration: Optional[float] = None,
+                 durationRange: Optional[Tuple[float, float]] = None) -> None:
         rect = self.BoundingRectangle
         if rect.width() == 0 or rect.height() == 0:
             Logger.ColorfullyLog('<Color=Yellow>Can not move cursor</Color>. {}\'s BoundingRectangle is {}. SearchProperties: {}'.format(
@@ -7184,9 +7524,15 @@ class Control():
         y1 = (rect.top if y1 >= 0 else rect.bottom) + y1
         x2 = (rect.left if x2 >= 0 else rect.right) + x2
         y2 = (rect.top if y2 >= 0 else rect.bottom) + y2
-        DragDrop(x1, y1, x2, y2, moveSpeed, waitTime)
+        DragDrop(x1, y1, x2, y2, moveSpeed, waitTime, humanLike=humanLike,
+                 curveFunc=curveFunc, duration=duration, durationRange=durationRange)
 
-    def RightDragDrop(self, x1: int, y1: int, x2: int, y2: int, moveSpeed: float = 1, waitTime: float = OPERATION_WAIT_TIME) -> None:
+    def RightDragDrop(self, x1: int, y1: int, x2: int, y2: int, moveSpeed: float = 1,
+                      waitTime: float = OPERATION_WAIT_TIME,
+                      humanLike: Optional[bool] = None,
+                      curveFunc: Optional[Callable[[int, int, int, int, float], Tuple[float, float]]] = None,
+                      duration: Optional[float] = None,
+                      durationRange: Optional[Tuple[float, float]] = None) -> None:
         rect = self.BoundingRectangle
         if rect.width() == 0 or rect.height() == 0:
             Logger.ColorfullyLog('<Color=Yellow>Can not move cursor</Color>. {}\'s BoundingRectangle is {}. SearchProperties: {}'.format(
@@ -7196,9 +7542,19 @@ class Control():
         y1 = (rect.top if y1 >= 0 else rect.bottom) + y1
         x2 = (rect.left if x2 >= 0 else rect.right) + x2
         y2 = (rect.top if y2 >= 0 else rect.bottom) + y2
-        RightDragDrop(x1, y1, x2, y2, moveSpeed, waitTime)
+        RightDragDrop(x1, y1, x2, y2, moveSpeed, waitTime, humanLike=humanLike,
+                      curveFunc=curveFunc, duration=duration, durationRange=durationRange)
 
-    def WheelDown(self, x: Optional[int] = None, y: Optional[int] = None, ratioX: float = 0.5, ratioY: float = 0.5, wheelTimes: int = 1, interval: float = 0.05, waitTime: float = OPERATION_WAIT_TIME) -> None:
+    def WheelDown(self, x: Optional[int] = None, y: Optional[int] = None,
+                  ratioX: float = 0.5, ratioY: float = 0.5,
+                  wheelTimes: int = 1, interval: float = 0.05,
+                  waitTime: float = OPERATION_WAIT_TIME,
+                  humanLike: Optional[bool] = None,
+                  intervalRange: Optional[Tuple[float, float]] = None,
+                  curveFunc: Optional[Callable[[int, int, int, int, float], Tuple[float, float]]] = None,
+                  duration: Optional[float] = None,
+                  durationRange: Optional[Tuple[float, float]] = None,
+                  jitter: Optional[int] = None) -> None:
         """
         Make control have focus first, move cursor to the specified position and mouse wheel down.
         x: int, if < 0, move x cursor to self.BoundingRectangle.right + x, if not None, ignore ratioX.
@@ -7208,14 +7564,31 @@ class Control():
         wheelTimes: int.
         interval: float.
         waitTime: float.
+        humanLike: bool, if True, use human-like movement and random wheel intervals.
+        intervalRange: Tuple[float, float], optional random wheel interval range for humanLike.
+        curveFunc: callable, optional custom curve for human-like movement.
+        duration: float, optional exact seconds for the mouse to reach this control.
+        durationRange: Tuple[float, float], optional random movement seconds.
+        jitter: int, optional random offset in pixels for human-like target points.
         """
         cursorX, cursorY = GetCursorPos()
         self.SetFocus()
-        self.MoveCursorToInnerPos(x, y, ratioX, ratioY, simulateMove=False)
-        WheelDown(wheelTimes, interval, waitTime)
+        self.MoveCursorToInnerPos(x, y, ratioX, ratioY, simulateMove=_UseHumanLike(humanLike),
+                                  humanLike=humanLike, curveFunc=curveFunc,
+                                  duration=duration, durationRange=durationRange, jitter=jitter)
+        WheelDown(wheelTimes, interval, waitTime, humanLike=humanLike, intervalRange=intervalRange)
         SetCursorPos(cursorX, cursorY)
 
-    def WheelUp(self, x: Optional[int] = None, y: Optional[int] = None, ratioX: float = 0.5, ratioY: float = 0.5, wheelTimes: int = 1, interval: float = 0.05, waitTime: float = OPERATION_WAIT_TIME) -> None:
+    def WheelUp(self, x: Optional[int] = None, y: Optional[int] = None,
+                ratioX: float = 0.5, ratioY: float = 0.5,
+                wheelTimes: int = 1, interval: float = 0.05,
+                waitTime: float = OPERATION_WAIT_TIME,
+                humanLike: Optional[bool] = None,
+                intervalRange: Optional[Tuple[float, float]] = None,
+                curveFunc: Optional[Callable[[int, int, int, int, float], Tuple[float, float]]] = None,
+                duration: Optional[float] = None,
+                durationRange: Optional[Tuple[float, float]] = None,
+                jitter: Optional[int] = None) -> None:
         """
         Make control have focus first, move cursor to the specified position and mouse wheel up.
         x: int, if < 0, move x cursor to self.BoundingRectangle.right + x, if not None, ignore ratioX.
@@ -7225,11 +7598,19 @@ class Control():
         wheelTimes: int.
         interval: float.
         waitTime: float.
+        humanLike: bool, if True, use human-like movement and random wheel intervals.
+        intervalRange: Tuple[float, float], optional random wheel interval range for humanLike.
+        curveFunc: callable, optional custom curve for human-like movement.
+        duration: float, optional exact seconds for the mouse to reach this control.
+        durationRange: Tuple[float, float], optional random movement seconds.
+        jitter: int, optional random offset in pixels for human-like target points.
         """
         cursorX, cursorY = GetCursorPos()
         self.SetFocus()
-        self.MoveCursorToInnerPos(x, y, ratioX, ratioY, simulateMove=False)
-        WheelUp(wheelTimes, interval, waitTime)
+        self.MoveCursorToInnerPos(x, y, ratioX, ratioY, simulateMove=_UseHumanLike(humanLike),
+                                  humanLike=humanLike, curveFunc=curveFunc,
+                                  duration=duration, durationRange=durationRange, jitter=jitter)
+        WheelUp(wheelTimes, interval, waitTime, humanLike=humanLike, intervalRange=intervalRange)
         SetCursorPos(cursorX, cursorY)
 
     def ShowWindow(self, cmdShow: int, waitTime: float = OPERATION_WAIT_TIME) -> Optional[bool]:
@@ -7313,7 +7694,16 @@ class Control():
         self.SetFocus()
         SendKey(key, waitTime)
 
-    def SendKeys(self, text: str, interval: float = 0.01, waitTime: float = OPERATION_WAIT_TIME, charMode: bool = True) -> None:
+    def SendKeys(self, text: str, interval: float = 0.01,
+                 waitTime: float = OPERATION_WAIT_TIME, charMode: bool = True,
+                 humanLike: Optional[bool] = None,
+                 intervalRange: Optional[Tuple[float, float]] = None,
+                 errorRate: float = 0.0,
+                 focusByClick: bool = False,
+                 curveFunc: Optional[Callable[[int, int, int, int, float], Tuple[float, float]]] = None,
+                 duration: Optional[float] = None,
+                 durationRange: Optional[Tuple[float, float]] = None,
+                 jitter: Optional[int] = None) -> None:
         """
         Make control have focus first and type keys.
         `self.SetFocus` may not work for some controls, you may need to click it to make it have focus.
@@ -7321,9 +7711,21 @@ class Control():
         interval: float, seconds between keys.
         waitTime: float.
         charMode: bool, if False, the text typied is depend on the input method if a input method is on.
+        humanLike: bool, if True, focus by physical click and use random key intervals.
+        intervalRange: Tuple[float, float], optional random interval range for humanLike.
+        errorRate: float, low probability typo simulation for plain alphabetic characters.
+        focusByClick: bool, click before typing instead of only calling SetFocus.
+        curveFunc: callable, optional custom curve used when clicking to focus.
+        duration: float, optional exact seconds for the mouse to reach this control before typing.
+        durationRange: Tuple[float, float], optional random movement seconds when clicking to focus.
+        jitter: int, optional random offset in pixels for human-like focus click.
         """
-        self.SetFocus()
-        SendKeys(text, interval, waitTime, charMode)
+        if focusByClick or _UseHumanLike(humanLike):
+            self.Click(waitTime=0, humanLike=humanLike, curveFunc=curveFunc,
+                       duration=duration, durationRange=durationRange, jitter=jitter)
+        else:
+            self.SetFocus()
+        SendKeys(text, interval, waitTime, charMode, humanLike=humanLike, intervalRange=intervalRange, errorRate=errorRate)
 
     def Press_Hotkey(self, *keys: Any) -> None:
         """
@@ -11376,7 +11778,12 @@ def SafeClick(x: Union[Control, int], y: Optional[int] = None,
               waitTime: float = OPERATION_WAIT_TIME, fallbackToClick: bool = True,
               useInvoke: bool = True, useLegacy: bool = True,
               usePostMessage: bool = True, ancestorDepth: int = 3,
-              raiseException: bool = False, **controlClickArgs) -> bool:
+              raiseException: bool = False,
+              humanLike: Optional[bool] = None,
+              curveFunc: Optional[Callable[[int, int, int, int, float], Tuple[float, float]]] = None,
+              duration: Optional[float] = None,
+              durationRange: Optional[Tuple[float, float]] = None,
+              **controlClickArgs) -> bool:
     """
     Safely click a screen point without moving the mouse when possible.
 
@@ -11390,9 +11797,25 @@ def SafeClick(x: Union[Control, int], y: Optional[int] = None,
 
     Return bool, True if a silent action succeeds or is posted. Return False if
     physical Click fallback is used or no action succeeds.
+
+    x: Control or int, a control to click safely or the screen x coordinate.
+    y: int, screen y coordinate when x is a coordinate.
+    waitTime: float.
+    fallbackToClick: bool, if True, use physical Click when silent attempts fail.
+    useInvoke: bool, if True, try UIA InvokePattern on the hit control and ancestors.
+    useLegacy: bool, if True, try LegacyIAccessible DoDefaultAction.
+    usePostMessage: bool, if True, try a Win32 PostMessage click before physical fallback.
+    ancestorDepth: int, number of parent controls to try after the hit control.
+    raiseException: bool, raise exceptions instead of returning False for invalid input or failed fallback.
+    humanLike: bool, if True, skip silent paths and use a human-like physical click.
+    curveFunc: callable, optional custom curve for human-like movement.
+    duration: float, optional exact seconds for the mouse to reach x, y.
+    durationRange: Tuple[float, float], optional random movement seconds.
+    controlClickArgs: keyword arguments passed to Control.SafeClick when x is a Control.
     """
     if isinstance(x, Control):
-        x.SafeClick(**controlClickArgs)
+        x.SafeClick(humanLike=humanLike, curveFunc=curveFunc,
+                    duration=duration, durationRange=durationRange, **controlClickArgs)
         return True
     if y is None:
         if raiseException:
@@ -11403,6 +11826,15 @@ def SafeClick(x: Union[Control, int], y: Optional[int] = None,
     if not IsPointInVirtualScreen(x, y):
         if raiseException:
             raise ValueError('SafeClick point ({}, {}) is outside the virtual screen.'.format(x, y))
+        return False
+
+    if _UseHumanLike(humanLike):
+        if fallbackToClick:
+            Click(x, y, waitTime, humanLike=True, curveFunc=curveFunc,
+                  duration=duration, durationRange=durationRange)
+            return False
+        if raiseException:
+            raise RuntimeError('SafeClick human-like physical click disabled at ({}, {}).'.format(x, y))
         return False
 
     hitControl = None
@@ -11450,7 +11882,8 @@ def SafeClick(x: Union[Control, int], y: Optional[int] = None,
                 Logger.WriteLine('PostMessage click failed before SafeClick fallback: {}'.format(ex), ConsoleColor.Yellow)
 
     if fallbackToClick:
-        Click(x, y, waitTime)
+        Click(x, y, waitTime, humanLike=humanLike, curveFunc=curveFunc,
+              duration=duration, durationRange=durationRange)
     elif raiseException:
         raise RuntimeError('SafeClick failed at ({}, {}).'.format(x, y))
     return False

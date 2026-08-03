@@ -97,6 +97,55 @@ edit.SendKeys('hi')
 uiautomation.WindowControl(searchDepth=1, Name='window2').Control(searchDepth=1, Name='2-4').EditControl(searchDepth=1, Name='myedit2').SendKeys('hi')
 ```
 
+### 拟人化输入
+
+常规输入 API 可以通过 `humanLike=True` 显式启用拟人化节奏。默认调用方式不变，
+只有传入该参数时才会使用更平滑的鼠标轨迹、随机点击停顿、随机键盘输入间隔和更自然的滚轮间隔。
+
+```python
+import uiautomation as auto
+
+# 默认使用三阶贝塞尔曲线移动鼠标。
+auto.MoveTo(500, 300, humanLike=True, duration=0.8)
+
+# 点击时会包含拟人化移动、点击前停顿和按下/抬起间隔。
+auto.Click(500, 300, humanLike=True, duration=0.8)
+control.Click(humanLike=True, duration=0.8, jitter=4)
+
+# 输入时使用随机间隔。duration 控制输入前鼠标到达控件的耗时。
+# errorRate 默认是 0，可以按需开启极低概率的打错退格修正。
+control.SendKeys(
+    'hello from uiautomation',
+    humanLike=True,
+    duration=0.8,
+    intervalRange=(0.05, 0.18),
+    errorRate=0.01,
+)
+
+# 滚轮使用非固定间隔，并且可以指定鼠标到达控件的耗时。
+control.WheelDown(wheelTimes=5, humanLike=True, duration=0.8, intervalRange=(0.1, 0.3))
+```
+
+高级用户可以给 `MoveTo()` 传入 `curveFunc` 自定义轨迹函数。函数接收
+`(startX, startY, targetX, targetY, t)`，返回当前进度对应的 `(x, y)`：
+
+```python
+def linear_curve(start_x, start_y, target_x, target_y, t):
+    return (
+        start_x + (target_x - start_x) * t,
+        start_y + (target_y - start_y) * t,
+    )
+
+auto.MoveTo(500, 300, humanLike=True, duration=0.8, curveFunc=linear_curve)
+```
+
+使用 `duration=秒数` 可以固定鼠标到达目标点/控件的耗时。
+使用 `durationRange=(最短秒数, 最长秒数)` 可以让到达耗时随机化。
+如果两个参数同时传入，`duration` 优先。
+
+`SafeClick(humanLike=True)` 会跳过静默的 UIA Invoke/PostMessage 路径，改走真实鼠标点击路径。
+这些参数只用于需要真实输入节奏的正常桌面 UI 自动化，不用于绕过访问控制或验证挑战。
+
 下面来看下操作系统记事本程序的例子.  
 运行notepad.exe，再运行automation.py -t 3，切换到记事本使记事本成为当前激活窗口，
 3秒后automation.py就会把记事本的所有控件打印出来，并保存到日志文件@AutomationLog.txt。
@@ -262,6 +311,7 @@ auto.uiautomation.DEBUG_SEARCH_TIME = True
 参考demos/automation_calculator.py
 
 目录 **demos** 中提供了一些例子，请根据这些例子学习使用uiautomation.  
+运行 `demos\human_like_input_demo.py` 可以查看 `humanLike=True` 的拟人化输入示例。  
 
 ---
 

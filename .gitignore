@@ -7,6 +7,7 @@ build
 dist
 publish_dist_*
 verification_dist_*
+.publish_smoke_*
 *.egg-info
 src
 .idea

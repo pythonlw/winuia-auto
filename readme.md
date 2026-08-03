@@ -61,6 +61,60 @@ The original `uiautomation.py` remains as a compatibility aggregation layer whil
 - Deprecated `mouse_event` and `keybd_event` names are still available as compatibility wrappers.
 - `SendInput` batches input events instead of sending them one by one.
 
+### Human-like Input Simulation
+
+The standard input APIs can opt into human-like timing and movement with
+`humanLike=True`. This keeps the existing API surface while adding smoother
+mouse paths, randomized click timing, randomized typing intervals, and more
+natural wheel scrolling when explicitly requested.
+
+```python
+import uiautomation as auto
+
+# Move with a cubic Bezier path by default.
+auto.MoveTo(500, 300, humanLike=True, duration=0.8)
+
+# Click with human-like movement, pre-click pause, and mouse-down hold time.
+auto.Click(500, 300, humanLike=True, duration=0.8)
+control.Click(humanLike=True, duration=0.8, jitter=4)
+
+# Type with variable intervals. duration controls how long the mouse takes to
+# reach the control before typing. errorRate is optional and defaults to 0.
+control.SendKeys(
+    "hello from uiautomation",
+    humanLike=True,
+    duration=0.8,
+    intervalRange=(0.05, 0.18),
+    errorRate=0.01,
+)
+
+# Scroll with non-uniform wheel intervals and a controlled mouse-arrival time.
+control.WheelDown(wheelTimes=5, humanLike=True, duration=0.8, intervalRange=(0.1, 0.3))
+```
+
+`MoveTo()` accepts `curveFunc` for advanced callers that need a custom movement
+curve. The function receives `(startX, startY, targetX, targetY, t)` and returns
+`(x, y)` for the current progress value:
+
+```python
+def linear_curve(start_x, start_y, target_x, target_y, t):
+    return (
+        start_x + (target_x - start_x) * t,
+        start_y + (target_y - start_y) * t,
+    )
+
+auto.MoveTo(500, 300, humanLike=True, duration=0.8, curveFunc=linear_curve)
+```
+
+Use `duration=seconds` when the mouse should take a fixed amount of time to
+reach the target. Use `durationRange=(minSeconds, maxSeconds)` when the arrival
+time should be randomized. `duration` takes priority when both are supplied.
+
+`SafeClick(humanLike=True)` skips silent UIA invoke/post-message paths and uses
+the physical mouse click path. Use these options only for normal desktop UI
+automation where realistic input timing is desired; they are not intended for
+bypassing access controls or verification challenges.
+
 ### DPI and Multi-Monitor Improvements
 
 New helpers improve high-DPI and multi-monitor coordinate behavior:
@@ -514,6 +568,7 @@ You can use this script to traverse UI controls.
 
 Run 'C:\PythonXX\Scripts\automation.py -h' for help.  
 Run demos\automation_calculator.py to see a simple demo.
+Run demos\human_like_input_demo.py to see `humanLike=True` input timing and movement.
 
 On Windows 8/8.1, to automate a Metro App, the app must be in the foreground. If a Metro App was switched to the background, uiautomation can't fetch its controls' information.
 
