@@ -89,6 +89,58 @@ class PatternId(IntEnum):
     VirtualizedItemPattern = 10020
     WindowPattern = 10009
 
+class EventId(IntEnum):
+    """
+    EventId from IUIAutomation.
+    Refer https://docs.microsoft.com/en-us/windows/win32/winauto/uiauto-event-ids
+    """
+    ToolTipOpenedEvent = 20000
+    ToolTipClosedEvent = 20001
+    StructureChangedEvent = 20002
+    MenuOpenedEvent = 20003
+    AutomationPropertyChangedEvent = 20004
+    AutomationFocusChangedEvent = 20005
+    AsyncContentLoadedEvent = 20006
+    MenuClosedEvent = 20007
+    LayoutInvalidatedEvent = 20008
+    InvokeInvokedEvent = 20009
+    SelectionItemElementAddedToSelectionEvent = 20010
+    SelectionItemElementRemovedFromSelectionEvent = 20011
+    SelectionItemElementSelectedEvent = 20012
+    SelectionInvalidatedEvent = 20013
+    TextTextSelectionChangedEvent = 20014
+    TextTextChangedEvent = 20015
+    WindowOpenedEvent = 20016
+    WindowClosedEvent = 20017
+    MenuModeStartEvent = 20018
+    MenuModeEndEvent = 20019
+    InputReachedTargetEvent = 20020
+    InputReachedOtherElementEvent = 20021
+    InputDiscardedEvent = 20022
+    SystemAlertEvent = 20023
+    LiveRegionChangedEvent = 20024
+    HostedFragmentRootsInvalidatedEvent = 20025
+    DragDragStartEvent = 20026
+    DragDragCancelEvent = 20027
+    DragDragCompleteEvent = 20028
+    DropTargetDragEnterEvent = 20029
+    DropTargetDragLeaveEvent = 20030
+    DropTargetDroppedEvent = 20031
+    TextEditTextChangedEvent = 20032
+    TextEditConversionTargetChangedEvent = 20033
+
+class StructureChangeType(IntEnum):
+    """
+    StructureChangeType from IUIAutomation.
+    Refer https://docs.microsoft.com/en-us/windows/win32/api/uiautomationcore/ne-uiautomationcore-structurechangetype
+    """
+    ChildAdded = 0
+    ChildRemoved = 1
+    ChildrenInvalidated = 2
+    ChildrenBulkAdded = 3
+    ChildrenBulkRemoved = 4
+    ChildrenReordered = 5
+
 class PropertyId(IntEnum):
     """
     PropertyId from IUIAutomation.

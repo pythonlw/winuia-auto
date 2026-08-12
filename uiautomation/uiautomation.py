@@ -27,6 +27,7 @@ import threading
 import tempfile
 import ctypes
 import ctypes.wintypes
+import unicodedata
 import comtypes  # need 'pip install comtypes'
 import comtypes.client
 from io import TextIOWrapper
@@ -163,6 +164,14 @@ class _DllClient(ThreadSafeSingletonMixin):
 
 
 # set Windows dll restype
+_user32 = ctypes.windll.user32
+_EnumWindowsProc = ctypes.WINFUNCTYPE(
+    ctypes.wintypes.BOOL,
+    ctypes.wintypes.HWND,
+    ctypes.wintypes.LPARAM,
+)
+_GW_OWNER = 4
+
 ctypes.windll.user32.GetAncestor.restype = ctypes.c_void_p
 ctypes.windll.user32.GetClipboardData.restype = ctypes.c_void_p
 ctypes.windll.user32.GetDC.restype = ctypes.c_void_p
@@ -1244,8 +1253,24 @@ def _ResolveHumanDuration(duration: Optional[float],
     return _RandomInRange(durationRange, defaultRange), False
 
 
+def _AdjustHumanDurationForDistance(moveDuration: float, distance: float) -> float:
+    distanceFactor = 0.75 + min(distance, 1200) / 1200 * 0.5
+    return moveDuration * distanceFactor
+
+
+def _GetHumanTargetDurationRange(width: int, height: int) -> Tuple[float, float]:
+    area = max(0, width) * max(0, height)
+    sizeFactor = 0.7 + 0.3 * (1 - min(1, area / (120 * 120)))
+    return HUMAN_MOUSE_MOVE_SECONDS[0] * sizeFactor, HUMAN_MOUSE_MOVE_SECONDS[1] * sizeFactor
+
+
 def _EaseInOut(t: float) -> float:
     return 0.5 - math.cos(_Clamp(t, 0.0, 1.0) * math.pi) / 2
+
+
+def _MinimumJerkEase(t: float) -> float:
+    t = _Clamp(t, 0.0, 1.0)
+    return t ** 3 * (t * (t * 6 - 15) + 10)
 
 
 def _CubicBezierPoint(startX: float, startY: float, control1X: float, control1Y: float,
@@ -1261,6 +1286,36 @@ def _CubicBezierPoint(startX: float, startY: float, control1X: float, control1Y:
          3 * oneMinusT * t ** 2 * control2Y +
          t ** 3 * targetY)
     return x, y
+
+
+def _CreateHumanMouseControlPoints(startX: float, startY: float,
+                                   targetX: float, targetY: float) -> Tuple[float, float, float, float, float, float]:
+    dx = targetX - startX
+    dy = targetY - startY
+    distance = math.hypot(dx, dy)
+    if distance <= 0:
+        return startX, startY, targetX, targetY, 0.0, 0.0
+
+    perpX = -dy / distance
+    perpY = dx / distance
+    amp = min(max(distance * 0.22, 15), 160)
+    handBias = random.choice([-1, 1]) * random.uniform(0.15, 0.45)
+    bend1 = random.uniform(0.2, 0.5) * amp + handBias * amp * 0.2
+    bend2 = random.uniform(0.1, 0.4) * amp + handBias * amp * 0.3
+
+    control1X = startX + dx * random.uniform(0.25, 0.40) + perpX * bend1
+    control1Y = startY + dy * random.uniform(0.25, 0.40) + perpY * bend1
+    control2X = startX + dx * random.uniform(0.60, 0.75) + perpX * bend2
+    control2Y = startY + dy * random.uniform(0.60, 0.75) + perpY * bend2
+    return control1X, control1Y, control2X, control2Y, perpX, perpY
+
+
+def _GetHumanMouseTremor(t: float, seed: float) -> float:
+    high = math.sin((seed + t * 40.0) * math.pi) * 0.4
+    mid = math.sin((seed + t * 12.0) * math.pi + 1.5) * 1.0
+    low = math.sin((seed + t * 3.0) * math.pi + 3.0) * 0.6
+    envelope = max(0.15, 1.0 - abs(t - 0.5) * 2)
+    return (high + mid + low) * envelope
 
 
 def _GetHumanKeyInterval(keyName: str, interval: float, intervalRange: Optional[Tuple[float, float]]) -> float:
@@ -1561,24 +1616,28 @@ def MoveTo(x: int, y: int, moveSpeed: float = 1, waitTime: float = OPERATION_WAI
             return
         steps = max(20, min(160, int(distance / 12)))
         moveDuration, exactDuration = _ResolveHumanDuration(duration, durationRange, HUMAN_MOUSE_MOVE_SECONDS)
+        if not exactDuration:
+            moveDuration = _AdjustHumanDurationForDistance(moveDuration, distance)
         if moveSpeed > 0 and not exactDuration:
             moveDuration = moveDuration / moveSpeed
         interval = moveDuration / steps if exactDuration else max(0.001, moveDuration / steps)
 
-        control1X = startX + (x - startX) * random.uniform(0.1, 0.4) + random.randint(-50, 50)
-        control1Y = startY + (y - startY) * random.uniform(0.1, 0.4) + random.randint(-50, 50)
-        control2X = startX + (x - startX) * random.uniform(0.6, 0.9) + random.randint(-30, 30)
-        control2Y = startY + (y - startY) * random.uniform(0.6, 0.9) + random.randint(-30, 30)
+        control1X, control1Y, control2X, control2Y, perpX, perpY = _CreateHumanMouseControlPoints(startX, startY, x, y)
+        tremorSeed = random.uniform(0, 100)
 
         for i in range(1, steps + 1):
-            t = _EaseInOut(i / steps)
+            t = _MinimumJerkEase(i / steps)
             if curveFunc:
                 cx, cy = curveFunc(startX, startY, x, y, t)
             else:
                 cx, cy = _CubicBezierPoint(startX, startY, control1X, control1Y, control2X, control2Y, x, y, t)
-            if i > steps * 0.8 and i < steps:
-                cx += random.uniform(-1.5, 1.5)
-                cy += random.uniform(-1.5, 1.5)
+                if 0.05 < t < 0.95:
+                    tremor = _GetHumanMouseTremor(t, tremorSeed) * 0.7
+                    cx += tremor * perpX
+                    cy += tremor * perpY
+                elif i < steps:
+                    cx += random.gauss(0, 0.15)
+                    cy += random.gauss(0, 0.15)
             SetCursorPos(int(round(cx)), int(round(cy)))
             time.sleep(interval if exactDuration else interval * random.uniform(0.7, 1.3))
         SetCursorPos(x, y)
@@ -1899,6 +1958,15 @@ def IsTopLevelWindow(handle: int) -> bool:
     return bool(ctypes.windll.user32.IsTopLevelWindow(ctypes.c_void_p(handle)))
 
 
+def IsWindow(handle: int) -> bool:
+    """
+    IsWindow from Win32.
+    handle: int, a native window handle.
+    Return bool.
+    """
+    return bool(_user32.IsWindow(handle))
+
+
 def GetWindowLong(handle: int, index: int) -> int:
     """
     GetWindowLong from Win32.
@@ -1953,9 +2021,22 @@ def ShowWindow(handle: int, cmdShow: int) -> bool:
     ShowWindow from Win32.
     handle: int, the handle of a native window.
     cmdShow: int, a value in clas `SW`.
-    Return bool, True if succeed otherwise False.
+    Return bool, True if the window was visible before the call, otherwise False.
+    This return value does not indicate whether the requested state change succeeded.
     """
     return bool(ctypes.windll.user32.ShowWindow(ctypes.c_void_p(handle), ctypes.c_int(cmdShow)))
+
+
+def ActivateNativeWindow(handle: int, waitTime: float = OPERATION_WAIT_TIME) -> bool:
+    """
+    Restore and foreground a native window handle.
+    """
+    if not handle:
+        return False
+    restored = ShowWindow(handle, SW.Restore)
+    foreground = SetForegroundWindow(handle)
+    time.sleep(waitTime)
+    return bool(restored or foreground)
 
 
 def MoveWindow(handle: int, x: int, y: int, width: int, height: int, repaint: int = 1) -> bool:
@@ -2007,6 +2088,135 @@ def GetWindowText(handle: int) -> str:
     values = arrayType()
     ctypes.windll.user32.GetWindowTextW(ctypes.c_void_p(handle), values, ctypes.c_int(MAX_PATH))
     return values.value
+
+
+def GetWindowClassName(handle: int) -> str:
+    """
+    GetClassName from Win32.
+    handle: int, a native window handle.
+    Return str.
+    """
+    values = ctypes.create_unicode_buffer(MAX_PATH)
+    length = _user32.GetClassNameW(ctypes.c_void_p(handle), values, len(values))
+    return values.value if length else ''
+
+
+def GetWindowProcessId(handle: int) -> int:
+    """
+    GetWindowThreadProcessId from Win32.
+    handle: int, a native window handle.
+    Return the owning process id, or 0 when it cannot be queried.
+    """
+    processId = ctypes.wintypes.DWORD()
+    _user32.GetWindowThreadProcessId(ctypes.c_void_p(handle), ctypes.byref(processId))
+    return int(processId.value)
+
+
+_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+_TOKEN_QUERY = 0x0008
+_TOKEN_INTEGRITY_LEVEL = 25
+
+
+class _SidAndAttributes(ctypes.Structure):
+    _fields_ = [
+        ('Sid', ctypes.c_void_p),
+        ('Attributes', ctypes.wintypes.DWORD),
+    ]
+
+
+class _TokenMandatoryLabel(ctypes.Structure):
+    _fields_ = [
+        ('Label', _SidAndAttributes),
+    ]
+
+
+def GetProcessIntegrityLevel(processId: Optional[int] = None) -> Optional[int]:
+    """
+    获取进程完整性级别 RID。
+
+    processId 为 None 时获取当前 Python 进程。无法读取令牌信息时返回 None。
+    常见值：0x1000（低）、0x2000（中）、0x3000（高）、0x4000（系统）。
+    """
+    kernel32 = ctypes.windll.kernel32
+    advapi32 = ctypes.windll.advapi32
+    closeProcess = False
+    if processId is None:
+        processHandle = kernel32.GetCurrentProcess()
+    else:
+        processHandle = kernel32.OpenProcess(
+            _PROCESS_QUERY_LIMITED_INFORMATION,
+            False,
+            ctypes.wintypes.DWORD(processId),
+        )
+        closeProcess = bool(processHandle)
+    if not processHandle:
+        return None
+
+    tokenHandle = ctypes.c_void_p()
+    try:
+        if not advapi32.OpenProcessToken(
+                ctypes.c_void_p(processHandle),
+                _TOKEN_QUERY,
+                ctypes.byref(tokenHandle)):
+            return None
+        try:
+            requiredSize = ctypes.wintypes.DWORD()
+            advapi32.GetTokenInformation(
+                tokenHandle,
+                _TOKEN_INTEGRITY_LEVEL,
+                None,
+                0,
+                ctypes.byref(requiredSize),
+            )
+            if requiredSize.value == 0:
+                return None
+            buffer = ctypes.create_string_buffer(requiredSize.value)
+            if not advapi32.GetTokenInformation(
+                    tokenHandle,
+                    _TOKEN_INTEGRITY_LEVEL,
+                    buffer,
+                    requiredSize,
+                    ctypes.byref(requiredSize)):
+                return None
+            label = ctypes.cast(
+                buffer,
+                ctypes.POINTER(_TokenMandatoryLabel),
+            ).contents
+            sid = label.Label.Sid
+            if not sid:
+                return None
+            advapi32.GetSidSubAuthorityCount.restype = ctypes.POINTER(ctypes.c_ubyte)
+            subAuthorityCount = advapi32.GetSidSubAuthorityCount(ctypes.c_void_p(sid))
+            if not subAuthorityCount or subAuthorityCount.contents.value == 0:
+                return None
+            advapi32.GetSidSubAuthority.restype = ctypes.POINTER(ctypes.wintypes.DWORD)
+            integrityLevel = advapi32.GetSidSubAuthority(
+                ctypes.c_void_p(sid),
+                subAuthorityCount.contents.value - 1,
+            )
+            return int(integrityLevel.contents.value) if integrityLevel else None
+        finally:
+            kernel32.CloseHandle(tokenHandle)
+    finally:
+        if closeProcess:
+            kernel32.CloseHandle(ctypes.c_void_p(processHandle))
+
+
+def CanManageNativeWindow(handle: int) -> Optional[bool]:
+    """
+    判断当前进程是否具备管理目标 HWND 的完整性级别。
+
+    返回 False 表示目标进程完整性更高，Windows UIPI 会拒绝部分窗口管理操作；
+    返回 None 表示无法读取完整性级别，此时由实际 Win32 API 决定是否可操作。
+    """
+    processId = GetWindowProcessId(handle)
+    if not processId:
+        return None
+    currentIntegrity = GetProcessIntegrityLevel()
+    targetIntegrity = GetProcessIntegrityLevel(processId)
+    if currentIntegrity is None or targetIntegrity is None:
+        return None
+    return currentIntegrity >= targetIntegrity
 
 
 def SetWindowText(handle: int, text: str) -> bool:
@@ -2127,6 +2337,75 @@ def GetWindowRect(handle: int) -> Optional[Rect]:
     if success:
         return Rect(rect.left, rect.top, rect.right, rect.bottom)
     return None
+
+
+def _CaptureScreenRegionToBitmap(left: int, top: int, width: int, height: int) -> Optional['Bitmap']:
+    """Capture a screen region with GDI without requiring a UI Automation control."""
+    if width <= 0 or height <= 0:
+        return None
+    screenDc = _user32.GetDC(ctypes.c_void_p(0))
+    if not screenDc:
+        return None
+    memoryDc = ctypes.windll.gdi32.CreateCompatibleDC(ctypes.c_void_p(screenDc))
+    bitmapHandle = ctypes.windll.gdi32.CreateCompatibleBitmap(
+        ctypes.c_void_p(screenDc), width, height)
+    if not memoryDc or not bitmapHandle:
+        if bitmapHandle:
+            ctypes.windll.gdi32.DeleteObject(ctypes.c_void_p(bitmapHandle))
+        if memoryDc:
+            ctypes.windll.gdi32.DeleteDC(ctypes.c_void_p(memoryDc))
+        _user32.ReleaseDC(ctypes.c_void_p(0), ctypes.c_void_p(screenDc))
+        return None
+
+    oldBitmap = ctypes.windll.gdi32.SelectObject(
+        ctypes.c_void_p(memoryDc), ctypes.c_void_p(bitmapHandle))
+    try:
+        copied = ctypes.windll.gdi32.BitBlt(
+            ctypes.c_void_p(memoryDc),
+            0,
+            0,
+            width,
+            height,
+            ctypes.c_void_p(screenDc),
+            left,
+            top,
+            0x00CC0020,  # SRCCOPY
+        )
+        if not copied:
+            return None
+        cbmp = _DllClient.instance().dll.BitmapFromHBITMAP(
+            ctypes.c_size_t(bitmapHandle), 0, 0, 0, 0)
+        return Bitmap._FromGdiplusBitmap(cbmp)
+    finally:
+        ctypes.windll.gdi32.SelectObject(
+            ctypes.c_void_p(memoryDc), ctypes.c_void_p(oldBitmap))
+        ctypes.windll.gdi32.DeleteObject(ctypes.c_void_p(bitmapHandle))
+        ctypes.windll.gdi32.DeleteDC(ctypes.c_void_p(memoryDc))
+        _user32.ReleaseDC(ctypes.c_void_p(0), ctypes.c_void_p(screenDc))
+
+
+def CaptureWindowToBitmap(handle: int, offscreen: bool = True,
+                          fallbackToScreen: bool = True,
+                          fullContent: bool = True) -> Optional['Bitmap']:
+    """
+    Capture a native window by HWND without requiring UI Automation.
+
+    ``offscreen=True`` tries ``PrintWindow`` first. When that fails and
+    ``fallbackToScreen=True``, the current visible screen region is captured
+    with GDI instead.
+    """
+    if not IsWindow(handle):
+        return None
+    if offscreen:
+        bitmap = Bitmap.FromWindowOffscreen(handle, fullContent=fullContent)
+        if bitmap or not fallbackToScreen:
+            return bitmap
+
+    rect = GetWindowRect(handle)
+    if rect is None:
+        return None
+    return _CaptureScreenRegionToBitmap(
+        rect.left, rect.top, rect.width(), rect.height())
 
 
 def IsDesktopLocked() -> bool:
@@ -2601,7 +2880,11 @@ def GetProcesses(detailedInfo: bool = True) -> List[ProcessInfo]:
     processNext = ctypes.windll.kernel32.Process32FirstW(ctypes.c_void_p(hSnapshot), ctypes.byref(processEntry32))
     cPointerSize = ctypes.sizeof(ctypes.c_void_p)
     while processNext:
-        pinfo = ProcessInfo(processEntry32.szExeFile, processEntry32.th32ProcessID)
+        pinfo = ProcessInfo(
+            processEntry32.szExeFile,
+            processEntry32.th32ProcessID,
+            processEntry32.th32ParentProcessID,
+        )
         if detailedInfo:
             #PROCESS_QUERY_INFORMATION=0x0400, PROCESS_QUERY_LIMITED_INFORMATION=0x1000, PROCESS_VM_READ=0x0010
             queryType = (0x1000 if IsNT6orHigher else 0x0400) | 0x0010
@@ -2691,6 +2974,34 @@ def TerminateProcess(pid: int) -> bool:
         ctypes.windll.kernel32.CloseHandle(hProcess)
         return bool(ret)
     return False
+
+
+def TerminateProcessTree(pid: int) -> int:
+    """
+    强制结束指定进程及其全部子进程，返回实际成功结束的进程数量。
+
+    先结束最深层的子进程，再结束根进程。该操作不会自动结束父进程；
+    需要退出整个应用时，应传入该应用的根进程 PID。
+    """
+    if not isinstance(pid, int) or pid <= 0:
+        raise ValueError('pid must be a positive integer.')
+    childrenByParent = {}
+    for process in GetProcesses(detailedInfo=False):
+        childrenByParent.setdefault(process.ppid, []).append(process.pid)
+
+    orderedPids = []
+    visited = set()
+
+    def appendChildrenFirst(currentPid: int) -> None:
+        if currentPid in visited:
+            return
+        visited.add(currentPid)
+        for childPid in childrenByParent.get(currentPid, []):
+            appendChildrenFirst(childPid)
+        orderedPids.append(currentPid)
+
+    appendChildrenFirst(pid)
+    return sum(1 for processId in orderedPids if TerminateProcess(processId))
 
 
 def TerminateProcessByName(exeName: str, killAll: bool = True) -> int:
@@ -3416,6 +3727,14 @@ class Bitmap:
         streamSize = _DllClient.instance().dll.CopyStreamData(stream, cdata, streamSize)
         _DllClient.instance().dll.ReleaseStream(stream)
         return data
+
+    @property
+    def Bytes(self) -> bytearray:
+        """
+        Convert to PNG encoded image bytes.
+        Use `ToBytes(format)` when you need jpg, bmp, bgra, or another supported format.
+        """
+        return self.ToBytes('png')
 
     def ToPILImage(self) -> 'PIL.Image.Image':
         """
@@ -6065,6 +6384,188 @@ def CreatePattern(patternId: int, pattern: ctypes.POINTER(comtypes.IUnknown)):
         return PatternConstructors[patternId](pattern=subPattern)
 
 
+def _RectIntersects(rect1, rect2, margin: int = 0) -> bool:
+    if rect1.width() <= 0 or rect1.height() <= 0:
+        return False
+    if rect2.width() <= 0 or rect2.height() <= 0:
+        return False
+    return not (
+        rect1.right < rect2.left - margin or
+        rect1.left > rect2.right + margin or
+        rect1.bottom < rect2.top - margin or
+        rect1.top > rect2.bottom + margin
+    )
+
+
+def _ControlIntersectsRect(control, rect, margin: int = 0) -> bool:
+    try:
+        if getattr(control, 'IsOffscreen', False):
+            return False
+        return _RectIntersects(control.BoundingRectangle, rect, margin)
+    except Exception:
+        return False
+
+
+def _FindTopLevelNativeWindow(control, maxDepth: int = 20):
+    current = control
+    depth = 0
+    candidate = None
+    while current and depth < maxDepth:
+        try:
+            if getattr(current, 'NativeWindowHandle', 0):
+                candidate = current
+        except Exception:
+            pass
+        try:
+            current = current.GetParentControl()
+        except Exception:
+            break
+        depth += 1
+    return candidate
+
+
+def _IsControlOnScreen(control, margin: int = 2) -> bool:
+    return _ControlIntersectsRect(control, GetVirtualScreenRect(), margin)
+
+
+def _GetScrollItemPattern(control):
+    try:
+        return control.GetScrollItemPattern()
+    except AttributeError:
+        pass
+    try:
+        return control.GetPattern(PatternId.ScrollItemPattern)
+    except Exception:
+        return None
+
+
+def _GetScrollPattern(control):
+    try:
+        return control.GetScrollPattern()
+    except AttributeError:
+        pass
+    try:
+        return control.GetPattern(PatternId.ScrollPattern)
+    except Exception:
+        return None
+
+
+def _ControlCenterInsideRect(control, rect) -> bool:
+    try:
+        cr = control.BoundingRectangle
+        if cr.width() <= 0 or cr.height() <= 0:
+            return False
+        cx = (cr.left + cr.right) // 2
+        cy = (cr.top + cr.bottom) // 2
+        return rect.left <= cx <= rect.right and rect.top <= cy <= rect.bottom
+    except Exception:
+        return False
+
+
+def _IsControlInsideAncestorViewport(control, maxDepth: int = 15) -> bool:
+    current = control
+    depth = 0
+    try:
+        cr = control.BoundingRectangle
+        if cr.width() <= 0 or cr.height() <= 0:
+            return False
+        cx = (cr.left + cr.right) // 2
+        cy = (cr.top + cr.bottom) // 2
+    except Exception:
+        return False
+    while depth < maxDepth:
+        try:
+            current = current.GetParentControl()
+        except Exception:
+            break
+        if not current:
+            break
+        try:
+            pr = current.BoundingRectangle
+            if pr.width() > 0 and pr.height() > 0:
+                if not _RectIntersects(cr, pr):
+                    return False
+                if not (pr.left <= cx <= pr.right and pr.top <= cy <= pr.bottom):
+                    return False
+        except Exception:
+            pass
+        depth += 1
+    return _IsControlOnScreen(control)
+
+
+def EnsureControlVisible(control, activateWindow: bool = True,
+                         waitTime: float = OPERATION_WAIT_TIME,
+                         maxSteps: int = 12, wheelStep: int = 3,
+                         maxAncestorDepth: int = 15) -> bool:
+    if control is None:
+        return False
+    if activateWindow:
+        try:
+            control.ActivateTopLevelWindow(waitTime=0.05)
+        except Exception:
+            pass
+    try:
+        if _IsControlOnScreen(control):
+            return True
+    except Exception:
+        pass
+    try:
+        pattern = _GetScrollItemPattern(control)
+        if pattern:
+            pattern.ScrollIntoView(waitTime=0.05)
+            time.sleep(waitTime)
+            if _IsControlOnScreen(control):
+                return True
+    except Exception:
+        pass
+
+    current = control
+    depth = 0
+    while depth < maxAncestorDepth:
+        try:
+            current = current.GetParentControl()
+        except Exception:
+            break
+        if not current:
+            break
+        try:
+            pattern = _GetScrollPattern(current)
+            if pattern:
+                cr = control.BoundingRectangle
+                pr = current.BoundingRectangle
+                if cr.top < pr.top:
+                    pattern.Scroll(ScrollAmount.NoAmount, ScrollAmount.LargeDecrement, waitTime=0.05)
+                elif cr.bottom > pr.bottom:
+                    pattern.Scroll(ScrollAmount.NoAmount, ScrollAmount.LargeIncrement, waitTime=0.05)
+                if cr.left < pr.left:
+                    pattern.Scroll(ScrollAmount.LargeDecrement, ScrollAmount.NoAmount, waitTime=0.05)
+                elif cr.right > pr.right:
+                    pattern.Scroll(ScrollAmount.LargeIncrement, ScrollAmount.NoAmount, waitTime=0.05)
+                if _IsControlInsideAncestorViewport(control, maxAncestorDepth):
+                    return True
+        except Exception:
+            pass
+        depth += 1
+
+    for _ in range(maxSteps):
+        if _IsControlInsideAncestorViewport(control, maxAncestorDepth):
+            return True
+        try:
+            parent = control.GetParentControl() or control
+            pr = parent.BoundingRectangle
+            MoveTo((pr.left + pr.right) // 2, (pr.top + pr.bottom) // 2, waitTime=0)
+            cr = control.BoundingRectangle
+            if cr.top < pr.top:
+                WheelUp(wheelTimes=wheelStep, waitTime=0)
+            else:
+                WheelDown(wheelTimes=wheelStep, waitTime=0)
+            time.sleep(0.08)
+        except Exception:
+            break
+
+    return _IsControlInsideAncestorViewport(control, maxAncestorDepth)
+
+
 class Control():
     ValidKeys = set(['ControlType', 'ClassName', 'AutomationId', 'Name', 'SubName', 'RegexName', 'Depth', 'Compare'])
 
@@ -6159,20 +6660,27 @@ class Control():
             return child
         else:
             raise ValueError
-
+    
     @staticmethod
     def CreateControlFromElement(element) -> Optional['Control']:
         """
-        Create a concreate `Control` from a com type `IUIAutomationElement`.
+        Create a concrete `Control` from a com type `IUIAutomationElement`.
         element: `ctypes.POINTER(IUIAutomationElement)`.
         Return a subclass of `Control`, an instance of the control's real type.
         """
         if element:
-            controlType = element.CurrentControlType
+            try:
+                controlType = element.CurrentControlType
+            except comtypes.COMError:          # 或更宽一点 except Exception
+                # element 已失效 / 被释放
+                return None
             if controlType in ControlConstructors:
                 return ControlConstructors[controlType](element=element)
             else:
-                Logger.WriteLine("element.CurrentControlType returns {}, invalid ControlType!".format(controlType), ConsoleColor.Red)  # rarely happens
+                Logger.WriteLine(
+                    "element.CurrentControlType returns {}, invalid ControlType!".format(controlType),
+                    ConsoleColor.Red
+                )
         return None
 
     @staticmethod
@@ -7234,17 +7742,28 @@ class Control():
             return pattern.ScrollIntoView(waitTime)
         return False
 
+    def EnsureVisible(self, activateWindow: bool = True,
+                      waitTime: float = OPERATION_WAIT_TIME,
+                      maxSteps: int = 12, wheelStep: int = 3,
+                      maxAncestorDepth: int = 15) -> bool:
+        """
+        Ensure this control is visible on screen with layered fallback strategies.
+        """
+        return EnsureControlVisible(self, activateWindow=activateWindow, waitTime=waitTime,
+                                    maxSteps=maxSteps, wheelStep=wheelStep,
+                                    maxAncestorDepth=maxAncestorDepth)
+
     def IsClickable(self, x: Optional[int] = None, y: Optional[int] = None,
                     ratioX: float = 0.5, ratioY: float = 0.5,
                     ensureVisible: bool = False) -> bool:
         """
         Check whether a point in the control is enabled, visible on screen and not covered by another control.
         x, y: screen coordinates. If either is None, use UIA GetClickablePoint or ratioX/ratioY.
-        ensureVisible: bool, try ScrollIntoView before checking.
+        ensureVisible: bool, try enhanced visible-on-screen handling before checking.
         Return bool.
         """
         if ensureVisible and not self.IsVisibleOnScreen():
-            self.ScrollIntoView(waitTime=0.1)
+            self.EnsureVisible(waitTime=0.1)
         if not self.IsEnabled or not self.IsVisibleOnScreen():
             return False
         if x is None or y is None:
@@ -7311,9 +7830,12 @@ class Control():
                 y += random.randint(-jitterValue, jitterValue)
                 x = int(_Clamp(x, rect.left + 1, rect.right - 1))
                 y = int(_Clamp(y, rect.top + 1, rect.bottom - 1))
+        moveDurationRange = durationRange
+        if _UseHumanLike(humanLike) and duration is None and durationRange is None:
+            moveDurationRange = _GetHumanTargetDurationRange(rect.width(), rect.height())
         if simulateMove and MAX_MOVE_SECOND > 0:
             MoveTo(x, y, waitTime=0, humanLike=humanLike, curveFunc=curveFunc,
-                   duration=duration, durationRange=durationRange)
+                   duration=duration, durationRange=moveDurationRange)
         else:
             SetCursorPos(x, y)
         return x, y
@@ -7340,7 +7862,7 @@ class Control():
         ratioY: float.
         simulateMove: bool, if True, first move cursor to control smoothly.
         waitTime: float.
-        ensureVisible: bool, try ScrollIntoView before clicking.
+        ensureVisible: bool, try enhanced visible-on-screen handling before clicking.
         checkClickable: bool, check visibility and occlusion before clicking.
         raiseException: bool, raise RuntimeError instead of only logging when checkClickable fails.
         humanLike: bool, if True, use human-like movement and click timing.
@@ -7354,7 +7876,7 @@ class Control():
         Click(-10, -10): click right-10, bottom-10.
         """
         if ensureVisible:
-            self.ScrollIntoView(waitTime=0.1)
+            self.EnsureVisible(waitTime=0.1)
         useHumanLike = _UseHumanLike(humanLike)
         point = self.MoveCursorToInnerPos(x, y, ratioX, ratioY, simulateMove,
                                           humanLike=humanLike, curveFunc=curveFunc,
@@ -7819,9 +8341,14 @@ class Control():
                          fullContent: bool = True, imagePath: Optional[str] = None,
                          keepImage: bool = False, ocr: Any = None,
                          ocrArgs: Optional[Dict[str, Any]] = None,
-                         predictArgs: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+                         predictArgs: Optional[Dict[str, Any]] = None,
+                         fuzzy: bool = False, fuzzyThreshold: float = 0.8,
+                         fuzzyConfusions: Optional[Dict[str, str]] = None) -> List[Dict[str, Any]]:
         """
-        Screenshot this control and locate OCR text positions with PaddleOCR.
+        Screenshot this control and locate OCR text positions with RapidOCR.
+
+        When fuzzy is True, fuzzy matching is used only when no strict text
+        match is found. regex matching always remains strict.
         Return a list of dicts containing text, score, box, center, screen_box and screen_center.
         """
         offset = self._GetScreenshotScreenOffset(x, y, offscreen)
@@ -7836,10 +8363,24 @@ class Control():
         try:
             if not self.Screenshot(savePath, x, y, width, height, captureCursor, offscreen, fullContent):
                 return []
-            return OCRImageTextPositions(savePath, text=text, exact=exact, regex=regex,
-                                         ignoreCase=ignoreCase, minScore=minScore,
-                                         offset=offset, ocr=ocr, ocrArgs=ocrArgs,
-                                         predictArgs=predictArgs)
+            ocrOptions = {
+                'text': text,
+                'exact': exact,
+                'regex': regex,
+                'ignoreCase': ignoreCase,
+                'minScore': minScore,
+                'offset': offset,
+                'ocr': ocr,
+                'ocrArgs': ocrArgs,
+                'predictArgs': predictArgs,
+            }
+            if fuzzy or fuzzyThreshold != 0.8 or fuzzyConfusions is not None:
+                ocrOptions.update(
+                    fuzzy=fuzzy,
+                    fuzzyThreshold=fuzzyThreshold,
+                    fuzzyConfusions=fuzzyConfusions,
+                )
+            return OCRImageTextPositions(savePath, **ocrOptions)
         finally:
             if tempPath and not keepImage:
                 try:
@@ -7931,6 +8472,21 @@ class Control():
         if handle:
             return GetAncestor(handle, GAFlag.Root) == handle
         return False
+
+    def GetTopLevelWindow(self):
+        """
+        Return the top-most ancestor that has a native window handle.
+        """
+        return _FindTopLevelNativeWindow(self)
+
+    def ActivateTopLevelWindow(self, waitTime: float = OPERATION_WAIT_TIME) -> bool:
+        """
+        Restore and foreground the top-most native window ancestor.
+        """
+        window = self.GetTopLevelWindow()
+        if not window:
+            return False
+        return ActivateNativeWindow(window.NativeWindowHandle, waitTime)
 
     def GetTopLevelControl(self) -> Optional['Control']:
         """
@@ -10831,6 +11387,73 @@ def GetRootControl() -> PaneControl:
     raise AssertionError('Expected root element to be a PaneControl. Found: %s (%s)' % (type(control), control))
 
 
+def GetTopLevelWindowHandles(visibleOnly: bool = True,
+                             includeOwned: bool = True) -> List[int]:
+    """
+    Enumerate desktop top-level native window handles through Win32 EnumWindows.
+
+    This avoids walking the UI Automation Desktop tree. Set includeOwned=False
+    to omit owned top-level windows such as popup windows and modal dialogs.
+    """
+    handles = []
+
+    def enumWindowCallback(hwnd, lparam):
+        handle = int(hwnd)
+        if not _user32.IsWindow(handle):
+            return True
+        if visibleOnly and not _user32.IsWindowVisible(handle):
+            return True
+        if not includeOwned and _user32.GetWindow(handle, _GW_OWNER):
+            return True
+        handles.append(handle)
+        return True
+
+    callback = _EnumWindowsProc(enumWindowCallback)
+    _user32.EnumWindows(callback, 0)
+    return handles
+
+
+def GetTopLevelWindowInfos(visibleOnly: bool = True,
+                           includeOwned: bool = True) -> List[Dict[str, Any]]:
+    """
+    Return native metadata for desktop top-level windows enumerated with Win32.
+
+    Each item contains ``hwnd``, ``title``, ``className``, ``processId``, and
+    ``visible``. This function does not require a UI Automation provider.
+    """
+    infos = []
+    for handle in GetTopLevelWindowHandles(visibleOnly, includeOwned):
+        infos.append({
+            'hwnd': handle,
+            'title': GetWindowText(handle),
+            'className': GetWindowClassName(handle),
+            'processId': GetWindowProcessId(handle),
+            'visible': IsWindowVisible(handle),
+        })
+    return infos
+
+
+def GetTopLevelControls(visibleOnly: bool = True, includeOwned: bool = True,
+                        ignoreExceptions: bool = True) -> List[Control]:
+    """
+    Return UI Automation controls for top-level Win32 windows.
+
+    The handles are enumerated with EnumWindows before each one is converted
+    with ControlFromHandle, avoiding UIA sibling traversal from the Desktop.
+    """
+    controls = []
+    for handle in GetTopLevelWindowHandles(visibleOnly, includeOwned):
+        try:
+            control = ControlFromHandle(handle)
+        except Exception:
+            if not ignoreExceptions:
+                raise
+            continue
+        if control is not None:
+            controls.append(control)
+    return controls
+
+
 def GetFocusedControl() -> Optional[Control]:
     """Return `Control` subclass."""
     return Control.CreateControlFromElement(_AutomationClient.instance().IUIAutomation.GetFocusedElement())
@@ -10992,14 +11615,27 @@ def _FindTemplateInImages(screenImage: Any, templateImage: Any, confidence: floa
     return None
 
 
-def FindImageOnScreen(imagePath: str, confidence: float = 0.9,
+ImageSource = Union[str, bytes, bytearray]
+
+
+def _BitmapFromImageSource(imageSource: ImageSource) -> Optional[Bitmap]:
+    if isinstance(imageSource, str):
+        if not os.path.isfile(imageSource):
+            return None
+        return Bitmap.FromFile(imageSource)
+    if isinstance(imageSource, (bytes, bytearray)):
+        return Bitmap.FromBytes(imageSource)
+    raise TypeError('imageSource must be a file path, bytes, or bytearray.')
+
+
+def FindImageOnScreen(imagePath: ImageSource, confidence: float = 0.9,
                       region: Optional[Tuple[int, int, int, int]] = None,
                       grayscale: bool = True, multiScale: bool = False,
                       maxScaleDiff: float = 0.3, scaleStep: float = 0.05,
                       scaleFactor: Optional[float] = None) -> Optional[Tuple[int, int, int, int, float]]:
     """
     Locate an image template on screen using OpenCV if it is installed.
-    imagePath: str, template image path.
+    imagePath: str | bytes | bytearray, template image path or encoded image bytes.
     confidence: float, minimum normalized match score.
     region: Optional tuple(left, top, width, height) in screen coordinates.
     grayscale: bool, match in grayscale for speed and tolerance.
@@ -11013,8 +11649,6 @@ def FindImageOnScreen(imagePath: str, confidence: float = 0.9,
         import cv2
     except ImportError as ex:
         raise ImportError("FindImageOnScreen requires dependency 'opencv-python'. Reinstall uiautomation-new.") from ex
-    if not os.path.isfile(imagePath):
-        return None
     if region and (region[2] <= 0 or region[3] <= 0):
         raise ValueError("region width and height must be greater than 0.")
     root = GetRootControl()
@@ -11026,7 +11660,7 @@ def FindImageOnScreen(imagePath: str, confidence: float = 0.9,
     else:
         screenBitmap = root.ToBitmap()
         offsetX, offsetY = rootRect.left, rootRect.top
-    templateBitmap = Bitmap.FromFile(imagePath)
+    templateBitmap = _BitmapFromImageSource(imagePath)
     if not screenBitmap or not templateBitmap:
         return None
     with screenBitmap, templateBitmap:
@@ -11044,13 +11678,14 @@ def FindImageOnScreen(imagePath: str, confidence: float = 0.9,
         return offsetX + left, offsetY + top, width, height, score
 
 
-def WaitImageAppear(imagePath: str, timeout: float = TIME_OUT_SECOND, interval: float = SEARCH_INTERVAL,
+def WaitImageAppear(imagePath: ImageSource, timeout: float = TIME_OUT_SECOND, interval: float = SEARCH_INTERVAL,
                     confidence: float = 0.9, region: Optional[Tuple[int, int, int, int]] = None,
                     grayscale: bool = True, multiScale: bool = False,
                     maxScaleDiff: float = 0.3, scaleStep: float = 0.05,
                     scaleFactor: Optional[float] = None) -> Optional[Tuple[int, int, int, int, float]]:
     """
     Wait until an image template appears on screen.
+    imagePath: str | bytes | bytearray, template image path or encoded image bytes.
     Return Optional tuple(left, top, width, height, score).
     """
     startTime = ProcessTime()
@@ -11065,13 +11700,14 @@ def WaitImageAppear(imagePath: str, timeout: float = TIME_OUT_SECOND, interval: 
         time.sleep(min(remain, interval))
 
 
-def ClickImage(imagePath: str, timeout: float = TIME_OUT_SECOND, confidence: float = 0.9,
+def ClickImage(imagePath: ImageSource, timeout: float = TIME_OUT_SECOND, confidence: float = 0.9,
                region: Optional[Tuple[int, int, int, int]] = None, grayscale: bool = True,
                waitTime: float = OPERATION_WAIT_TIME, multiScale: bool = False,
                maxScaleDiff: float = 0.3, scaleStep: float = 0.05,
                scaleFactor: Optional[float] = None) -> bool:
     """
     Wait for an image template and click its center.
+    imagePath: str | bytes | bytearray, template image path or encoded image bytes.
     Return bool, True if the image is found and clicked.
     """
     match = WaitImageAppear(imagePath, timeout, SEARCH_INTERVAL, confidence, region, grayscale,
@@ -11083,27 +11719,87 @@ def ClickImage(imagePath: str, timeout: float = TIME_OUT_SECOND, confidence: flo
     return True
 
 
-PADDLE_OCR_DEFAULT_ARGS = {
-    'text_detection_model_name': 'PP-OCRv6_medium_det',
-    'text_recognition_model_name': 'PP-OCRv6_medium_rec',
-    'use_textline_orientation': False,
-    'use_doc_orientation_classify': False,
-    'use_doc_unwarping': False,
-}
+RAPID_OCR_DEFAULT_PARAMS = {
+        # 1. 保持 1600 分辨率，防粘连
+        "Det.limit_side_len": 1600,
+        "Det.limit_type": "min",
+
+        # 2. 关键！控制检测框膨胀与阈值，防止高分辨率下字符边缘虚影干扰 Rec 识别
+        "Det.unclip_ratio": 1.1,  # 降至 1.1，裁剪出的文字区域更紧凑，不带边缘虚影
+        "Det.thresh": 0.3,  # 适当降低二值化阈值
+        "Det.box_thresh": 0.6,  # 提高框置信度
+        "Det.score_mode": "slow",  # 使用多边形切分，防止矩形框截到旁边像素
+
+        # 3. 关键！开启识别前的边缘填充与平滑预处理（解决“已”变“日”、“下”变“卜”）
+        "Global.use_vertical_padding": True,  # 给裁切出来的文字块加上边缘 padding，防止文字贴边导致的识别错误
+        "Global.min_height": 10,
+        "Global.text_score": 0.5,
+        "Global.use_cls": False,
+        'Global.log_level': 'warning' # 日志等级
+    }
 
 
-def CreatePaddleOCR(**ocrArgs):
+def CreateRapidOCR(params: Optional[Dict[str, Any]] = None):
     """
-    Create a PaddleOCR instance with uiautomation defaults.
-    Extra keyword arguments are passed directly to PaddleOCR(...).
+    创建使用 ONNXRuntime 默认配置的 RapidOCR 实例。
+
+    params 会与 RAPID_OCR_DEFAULT_PARAMS 合并后传给 RapidOCR(params=...)。
+    不传 engine_type 时使用 RapidOCR 配置文件中默认的 ONNXRuntime 枚举值。
     """
     try:
-        from paddleocr import PaddleOCR
+        from rapidocr import RapidOCR
     except ImportError as ex:
-        raise ImportError("OCR helpers require dependency 'paddleocr'. Install it with: pip install paddleocr") from ex
-    args = dict(PADDLE_OCR_DEFAULT_ARGS)
-    args.update(ocrArgs)
-    return PaddleOCR(**args)
+        raise ImportError(
+            "OCR helpers require 'rapidocr' and 'onnxruntime'. "
+            "Install them with: pip install \"uiautomation-new[ocr]\""
+        ) from ex
+    mergedParams = dict(RAPID_OCR_DEFAULT_PARAMS)
+    mergedParams.update(params or {})
+    return RapidOCR(params=mergedParams)
+
+
+def rapidOCR_img(imagePath: Any, params: Optional[Dict[str, Any]] = None,
+                 ocr: Any = None, **callArgs: Any) -> List[Dict[str, Any]]:
+    """
+    使用 RapidOCR 识别图片，返回 result_json。
+
+    :param imagePath: 图片路径、图片 bytes 或 numpy.ndarray。
+    :param params: 传给 RapidOCR(params=...) 的初始化参数，会覆盖默认参数。
+        常用参数：
+        - Global.text_score：文字置信度阈值，默认 0.5。
+        - Global.use_det / Global.use_cls / Global.use_rec：是否启用检测、方向分类、识别。
+        - Global.return_word_box / Global.return_single_char_box：是否返回词级或单字符坐标。
+        - Global.log_level：日志级别，例如 warning、error。
+        - Global.model_root_dir：模型下载和缓存目录。
+        - EngineConfig.onnxruntime.*：ONNXRuntime 线程、CUDA、DirectML 等运行参数。
+        - Det.* / Cls.* / Rec.*：检测、方向分类、识别模型及其 engine_type、lang_type、
+          model_type、ocr_version、model_path、model_dir 等参数。
+    :param ocr: 已创建的 RapidOCR 实例；提供后忽略 params，可用于复用模型。
+    :param callArgs: 传给 ocr(imagePath, **callArgs) 的识别参数。
+        支持 use_det、use_cls、use_rec、return_word_box、return_single_char_box、
+        text_score、box_thresh、unclip_ratio。
+    :return: RapidOCR 的 JSON 结果列表；没有识别结果时返回 []。
+
+    result_json 示例：
+    [
+        {
+            "box": [[10, 20], [120, 20], [120, 50], [10, 50]],
+            "txt": "确定",
+            "score": 0.998,
+        },
+    ]
+    """
+    if ocr is None:
+        ocr = CreateRapidOCR(params)
+    result = ocr(imagePath, **callArgs)
+    if not hasattr(result, 'to_json'):
+        raise TypeError('RapidOCR result does not provide to_json().')
+    resultJson = result.to_json()
+    return resultJson or []
+
+
+# 保留大写开头的兼容名称，正式公开入口使用 rapidOCR_img。
+RapidOCR_img = rapidOCR_img
 
 
 def _OCRResultItems(result: Any) -> List[Dict[str, Any]]:
@@ -11182,20 +11878,97 @@ def _TextMatches(text: str, target: Optional[str], exact: bool = False,
     return source == pattern if exact else pattern in source
 
 
+_DEFAULT_OCR_FUZZY_CONFUSIONS = {
+    '巳': '已',
+    '己': '已',
+}
+
+
+def _NormalizeOCRFuzzyText(text: str, ignoreCase: bool,
+                           fuzzyConfusions: Optional[Dict[str, str]]) -> str:
+    source = unicodedata.normalize('NFKC', text or '')
+    if ignoreCase:
+        source = source.casefold()
+    confusions = dict(_DEFAULT_OCR_FUZZY_CONFUSIONS)
+    if fuzzyConfusions:
+        confusions.update(fuzzyConfusions)
+    return ''.join(confusions.get(char, char) for char in source)
+
+
+def _FuzzyTextScore(text: str, target: Optional[str], exact: bool,
+                    ignoreCase: bool,
+                    fuzzyConfusions: Optional[Dict[str, str]]) -> float:
+    if target is None:
+        return 1.0
+    try:
+        from rapidfuzz import fuzz
+    except ImportError as error:
+        raise ImportError(
+            "Fuzzy OCR matching requires 'rapidfuzz'. "
+            "Install it with 'pip install uiautomation_new[ocr]'."
+        ) from error
+    source = _NormalizeOCRFuzzyText(text, ignoreCase, fuzzyConfusions)
+    pattern = _NormalizeOCRFuzzyText(target, ignoreCase, fuzzyConfusions)
+    scorer = fuzz.ratio if exact else fuzz.partial_ratio
+    return scorer(source, pattern) / 100.0
+
+
+def _OCRTextMatch(recText: str, score: float, box: List[int], poly: Any,
+                  offset: Tuple[int, int]) -> Dict[str, Any]:
+    left, top, right, bottom = box
+    centerX = (left + right) // 2
+    centerY = (top + bottom) // 2
+    offsetX, offsetY = offset
+    return {
+        'text': recText,
+        'score': score,
+        'box': [left, top, right, bottom],
+        'poly': poly,
+        'center': (centerX, centerY),
+        'screen_box': [left + offsetX, top + offsetY, right + offsetX, bottom + offsetY],
+        'screen_center': (centerX + offsetX, centerY + offsetY),
+    }
+
+
 def _NormalizeOCRResult(result: Any, text: Optional[str] = None, exact: bool = False,
                         regex: bool = False, ignoreCase: bool = False,
                         minScore: float = 0.0,
+                        fuzzy: bool = False, fuzzyThreshold: float = 0.8,
+                        fuzzyConfusions: Optional[Dict[str, str]] = None,
                         offset: Tuple[int, int] = (0, 0)) -> List[Dict[str, Any]]:
+    if fuzzy and not 0.0 <= fuzzyThreshold <= 1.0:
+        raise ValueError('fuzzyThreshold must be between 0 and 1.')
     matches = []
-    offsetX, offsetY = offset
+    fuzzyMatches = []
     for item in _OCRResultItems(result):
+        if isinstance(item, dict) and 'box' in item and 'txt' in item:
+            recText = str(item.get('txt') or '')
+            try:
+                score = float(item.get('score', 0.0))
+            except (TypeError, ValueError):
+                score = 0.0
+            if score < minScore:
+                continue
+            poly = _OCRToList(item.get('box'))
+            box = _OCRBoxFromPoly(poly)
+            if box is None:
+                continue
+            match = _OCRTextMatch(recText, score, box, poly, offset)
+            if _TextMatches(recText, text, exact, regex, ignoreCase):
+                matches.append(match)
+            elif fuzzy and not regex:
+                fuzzyScore = _FuzzyTextScore(recText, text, exact, ignoreCase, fuzzyConfusions)
+                if fuzzyScore >= fuzzyThreshold:
+                    match['fuzzy_score'] = fuzzyScore
+                    fuzzyMatches.append(match)
+            continue
         recTexts = _OCRSequence(item, 'rec_texts')
         recScores = _OCRSequence(item, 'rec_scores')
         recBoxes = _OCRSequence(item, 'rec_boxes')
         recPolys = _OCRSequence(item, 'rec_polys', 'dt_polys')
         for index, recText in enumerate(recTexts):
             score = float(recScores[index]) if index < _OCRLen(recScores) else 0.0
-            if score < minScore or not _TextMatches(recText, text, exact, regex, ignoreCase):
+            if score < minScore:
                 continue
             box = _OCRToList(recBoxes[index]) if index < _OCRLen(recBoxes) else None
             poly = _OCRToList(recPolys[index]) if index < _OCRLen(recPolys) else None
@@ -11204,48 +11977,113 @@ def _NormalizeOCRResult(result: Any, text: Optional[str] = None, exact: bool = F
             if box is None or _OCRLen(box) == 0:
                 continue
             left, top, right, bottom = [int(v) for v in box]
-            centerX = (left + right) // 2
-            centerY = (top + bottom) // 2
-            matches.append({
-                'text': recText,
-                'score': score,
-                'box': [left, top, right, bottom],
-                'poly': poly,
-                'center': (centerX, centerY),
-                'screen_box': [left + offsetX, top + offsetY, right + offsetX, bottom + offsetY],
-                'screen_center': (centerX + offsetX, centerY + offsetY),
-            })
-    return matches
+            match = _OCRTextMatch(recText, score, [left, top, right, bottom], poly, offset)
+            if _TextMatches(recText, text, exact, regex, ignoreCase):
+                matches.append(match)
+            elif fuzzy and not regex:
+                fuzzyScore = _FuzzyTextScore(recText, text, exact, ignoreCase, fuzzyConfusions)
+                if fuzzyScore >= fuzzyThreshold:
+                    match['fuzzy_score'] = fuzzyScore
+                    fuzzyMatches.append(match)
+    return matches or sorted(fuzzyMatches, key=lambda match: match['fuzzy_score'], reverse=True)
 
 
 def OCRImageTextPositions(imagePath: str, text: Optional[str] = None, exact: bool = False,
                           regex: bool = False, ignoreCase: bool = False,
                           minScore: float = 0.0, offset: Tuple[int, int] = (0, 0),
                           ocr: Any = None, ocrArgs: Optional[Dict[str, Any]] = None,
-                          predictArgs: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+                          predictArgs: Optional[Dict[str, Any]] = None,
+                          fuzzy: bool = False, fuzzyThreshold: float = 0.8,
+                          fuzzyConfusions: Optional[Dict[str, str]] = None) -> List[Dict[str, Any]]:
     """
-    Locate OCR text positions in an image file with PaddleOCR.
-    ocrArgs are passed to PaddleOCR(...), predictArgs are passed to ocr.predict(...).
+    Locate OCR text positions in an image file with RapidOCR.
+    ocrArgs are passed as RapidOCR(params=...), predictArgs are passed to
+    rapidOCR_img() as runtime recognition parameters.
+
+    When fuzzy is True, fuzzy matching is used only when no strict text
+    match is found. fuzzyThreshold must be between 0 and 1. fuzzyConfusions
+    extends the built-in OCR confusion map; fuzzy matching is not applied to
+    regular expressions.
     Return a list of dicts containing text, score, box, center, screen_box and screen_center.
     """
     if not os.path.isfile(imagePath):
         return []
-    if ocr is None:
-        ocr = CreatePaddleOCR(**(ocrArgs or {}))
-    result = ocr.predict(imagePath, **(predictArgs or {}))
-    return _NormalizeOCRResult(result, text, exact, regex, ignoreCase, minScore, offset)
+    resultJson = rapidOCR_img(
+        imagePath,
+        params=ocrArgs,
+        ocr=ocr,
+        **(predictArgs or {})
+    )
+    return _NormalizeOCRResult(resultJson, text, exact, regex, ignoreCase, minScore,
+                               fuzzy, fuzzyThreshold, fuzzyConfusions, offset)
+
+
+def OCRBitmapTextPositions(bitmap: Bitmap, text: Optional[str] = None, exact: bool = False,
+                           regex: bool = False, ignoreCase: bool = False,
+                           minScore: float = 0.0, offset: Tuple[int, int] = (0, 0),
+                           ocr: Any = None, ocrArgs: Optional[Dict[str, Any]] = None,
+                           predictArgs: Optional[Dict[str, Any]] = None,
+                           fuzzy: bool = False, fuzzyThreshold: float = 0.8,
+                           fuzzyConfusions: Optional[Dict[str, str]] = None) -> List[Dict[str, Any]]:
+    """
+    Locate OCR text positions in a ``Bitmap`` with RapidOCR.
+
+    The bitmap is written to a temporary PNG so this helper follows the same
+    RapidOCR image-path behavior as ``OCRImageTextPositions``, including its
+    strict-first fuzzy matching behavior.
+    """
+    if not bitmap:
+        return []
+    imagePath = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix='.png', delete=False) as imageFile:
+            imagePath = imageFile.name
+        if not bitmap.ToFile(imagePath):
+            return []
+        ocrOptions = {
+            'text': text,
+            'exact': exact,
+            'regex': regex,
+            'ignoreCase': ignoreCase,
+            'minScore': minScore,
+            'offset': offset,
+            'ocr': ocr,
+            'ocrArgs': ocrArgs,
+            'predictArgs': predictArgs,
+        }
+        if fuzzy or fuzzyThreshold != 0.8 or fuzzyConfusions is not None:
+            ocrOptions.update(
+                fuzzy=fuzzy,
+                fuzzyThreshold=fuzzyThreshold,
+                fuzzyConfusions=fuzzyConfusions,
+            )
+        return OCRImageTextPositions(imagePath, **ocrOptions)
+    finally:
+        if imagePath:
+            try:
+                os.remove(imagePath)
+            except OSError:
+                pass
 
 
 def FindTextByOCR(target: Union[Control, str], text: str, exact: bool = False,
                   regex: bool = False, ignoreCase: bool = False,
-                  minScore: float = 0.0, **kwargs) -> Optional[Dict[str, Any]]:
+                  minScore: float = 0.0, fuzzy: bool = False,
+                  fuzzyThreshold: float = 0.8,
+                  fuzzyConfusions: Optional[Dict[str, str]] = None,
+                  **kwargs) -> Optional[Dict[str, Any]]:
     """
     Return the first OCR text match from a control screenshot or image path.
+    See ``OCRImageTextPositions`` for fuzzy matching behavior.
     """
     if isinstance(target, Control):
-        return target.FindTextByOCR(text, exact, regex, ignoreCase, minScore, **kwargs)
+        return target.FindTextByOCR(text, exact, regex, ignoreCase, minScore,
+                                    fuzzy=fuzzy, fuzzyThreshold=fuzzyThreshold,
+                                    fuzzyConfusions=fuzzyConfusions, **kwargs)
     matches = OCRImageTextPositions(target, text=text, exact=exact, regex=regex,
-                                    ignoreCase=ignoreCase, minScore=minScore, **kwargs)
+                                    ignoreCase=ignoreCase, minScore=minScore,
+                                    fuzzy=fuzzy, fuzzyThreshold=fuzzyThreshold,
+                                    fuzzyConfusions=fuzzyConfusions, **kwargs)
     return matches[0] if matches else None
 
 
@@ -11253,17 +12091,24 @@ def ClickTextByOCR(target: Union[Control, str], text: str, exact: bool = False,
                    regex: bool = False, ignoreCase: bool = False,
                    minScore: float = 0.0, index: int = 1,
                    waitTime: float = OPERATION_WAIT_TIME, safeClick: bool = True,
+                   fuzzy: bool = False, fuzzyThreshold: float = 0.8,
+                   fuzzyConfusions: Optional[Dict[str, str]] = None,
                    **kwargs) -> bool:
     """
     Click the center of OCR-recognized text from a control screenshot or image path.
     For image paths, pass offset=(screen_left, screen_top) when image coordinates
     need to map back to the screen.
+    See ``OCRImageTextPositions`` for fuzzy matching behavior.
     """
     if isinstance(target, Control):
         return target.ClickTextByOCR(text, exact, regex, ignoreCase, minScore,
-                                     index, waitTime, safeClick, **kwargs)
+                                     index, waitTime, safeClick,
+                                     fuzzy=fuzzy, fuzzyThreshold=fuzzyThreshold,
+                                     fuzzyConfusions=fuzzyConfusions, **kwargs)
     matches = OCRImageTextPositions(target, text=text, exact=exact, regex=regex,
-                                    ignoreCase=ignoreCase, minScore=minScore, **kwargs)
+                                    ignoreCase=ignoreCase, minScore=minScore,
+                                    fuzzy=fuzzy, fuzzyThreshold=fuzzyThreshold,
+                                    fuzzyConfusions=fuzzyConfusions, **kwargs)
     if index <= 0 or index > len(matches):
         return False
     centerX, centerY = matches[index - 1]['screen_center']
@@ -11285,16 +12130,20 @@ def OCRClickText(text: str, control: Control, exact: bool = False,
                  keepImage: bool = False, ocr: Any = None,
                  ocrArgs: Optional[Dict[str, Any]] = None,
                  predictArgs: Optional[Dict[str, Any]] = None,
-                 safeClickArgs: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+                 safeClickArgs: Optional[Dict[str, Any]] = None,
+                 fuzzy: bool = False, fuzzyThreshold: float = 0.8,
+                 fuzzyConfusions: Optional[Dict[str, str]] = None) -> Optional[Dict[str, Any]]:
     """
     One-step OCR text click.
 
-    OCRClickText(text, control) screenshots the control, runs PaddleOCR, matches
+    OCRClickText(text, control) screenshots the control, runs RapidOCR, matches
     text, converts OCR image coordinates to screen coordinates, then clicks the
     matched text center.
 
-    ocrArgs are passed to PaddleOCR(...), predictArgs are passed to ocr.predict(...).
+    ocrArgs are passed as RapidOCR(params=...), predictArgs are passed to
+    rapidOCR_img() as runtime recognition parameters.
     safeClickArgs are passed to SafeClick(...).
+    fuzzy matching is used only when no strict non-regex text match is found.
 
     Return the matched OCR item with click information, or None if no match is found.
     """
@@ -11302,6 +12151,8 @@ def OCRClickText(text: str, control: Control, exact: bool = False,
         raise TypeError('control must be a uiautomation Control object.')
     matches = control.OCRTextPositions(text=text, exact=exact, regex=regex,
                                        ignoreCase=ignoreCase, minScore=minScore,
+                                       fuzzy=fuzzy, fuzzyThreshold=fuzzyThreshold,
+                                       fuzzyConfusions=fuzzyConfusions,
                                        x=x, y=y, width=width, height=height,
                                        captureCursor=captureCursor,
                                        offscreen=offscreen, fullContent=fullContent,
@@ -11338,7 +12189,7 @@ class RobustTemplateMatch:
         _BuildTemplateScales(self.scale_factor, self.max_scale_diff, self.scale_step)
         self.last_match = None
 
-    def find_by_template(self, template_path: str, threshold: Optional[float] = None,
+    def find_by_template(self, template_path: ImageSource, threshold: Optional[float] = None,
                          region: Optional[Tuple[int, int, int, int]] = None,
                          max_scale_diff: Optional[float] = None) -> Optional[Tuple[int, int, int, int, float]]:
         """Find a template with multi-scale matching and store the latest result."""
@@ -11356,7 +12207,7 @@ class RobustTemplateMatch:
 
     FindByTemplate = find_by_template
 
-    def click_by_template(self, template_path: str, threshold: Optional[float] = None,
+    def click_by_template(self, template_path: ImageSource, threshold: Optional[float] = None,
                           region: Optional[Tuple[int, int, int, int]] = None,
                           max_scale_diff: Optional[float] = None,
                           timeout: float = 0, interval: float = SEARCH_INTERVAL,

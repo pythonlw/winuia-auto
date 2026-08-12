@@ -1,4 +1,8 @@
 import unittest
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from uiautomation import uiautomation as auto
 
@@ -14,6 +18,103 @@ class HumanLikeApiTest(unittest.TestCase):
     def _patch(self, name, value):
         self._originals[name] = getattr(auto, name)
         setattr(auto, name, value)
+
+    def _patch_random(self, name, value):
+        original = getattr(auto.random, name)
+        setattr(auto.random, name, value)
+        self.addCleanup(setattr, auto.random, name, original)
+
+    def test_minimum_jerk_easing_clamps_and_has_smooth_midpoint(self):
+        self.assertEqual(auto._MinimumJerkEase(-0.25), 0.0)
+        self.assertEqual(auto._MinimumJerkEase(1.25), 1.0)
+        self.assertEqual(auto._MinimumJerkEase(0.0), 0.0)
+        self.assertEqual(auto._MinimumJerkEase(1.0), 1.0)
+        self.assertAlmostEqual(auto._MinimumJerkEase(0.5), 0.5)
+
+    def test_default_human_like_move_uses_minimum_jerk_progress(self):
+        curve_calls = []
+
+        def curve_func(start_x, start_y, target_x, target_y, t):
+            curve_calls.append(t)
+            return start_x + (target_x - start_x) * t, start_y + (target_y - start_y) * t
+
+        self._patch('GetCursorPos', lambda: (0, 0))
+        self._patch('GetScreenSize', lambda: (1920, 1080))
+        self._patch('SetCursorPos', lambda x, y: True)
+        auto.time.sleep = lambda seconds: None
+
+        auto.MoveTo(120, 0, waitTime=0, humanLike=True, curveFunc=curve_func, duration=0)
+
+        self.assertAlmostEqual(curve_calls[0], auto._MinimumJerkEase(1 / 20))
+
+    def test_human_mouse_control_points_bend_perpendicular_to_path(self):
+        self._patch_random('uniform', lambda left, right: (left + right) / 2)
+        self._patch_random('choice', lambda values: 1)
+
+        control1_x, control1_y, control2_x, control2_y, perp_x, perp_y = auto._CreateHumanMouseControlPoints(0, 0, 100, 0)
+
+        self.assertEqual((perp_x, perp_y), (0.0, 1.0))
+        self.assertGreater(control1_x, 0)
+        self.assertLess(control1_x, 100)
+        self.assertGreater(control2_x, 0)
+        self.assertLess(control2_x, 100)
+        self.assertGreater(control1_y, 0)
+        self.assertGreater(control2_y, 0)
+
+    def test_human_mouse_tremor_is_continuous_and_tapered(self):
+        middle = abs(auto._GetHumanMouseTremor(0.5, 0))
+        edge = abs(auto._GetHumanMouseTremor(0.0, 0))
+
+        self.assertGreater(middle, edge * 4)
+
+    def test_human_like_default_duration_scales_with_distance(self):
+        sleeps = []
+
+        self._patch('GetCursorPos', lambda: (0, 0))
+        self._patch('GetScreenSize', lambda: (1920, 1080))
+        self._patch('SetCursorPos', lambda x, y: True)
+        self._patch_random('uniform', lambda left, right: (left + right) / 2)
+        self._patch_random('choice', lambda values: 1)
+        self._patch_random('gauss', lambda mu, sigma: mu)
+        auto.time.sleep = lambda seconds: sleeps.append(seconds)
+
+        auto.MoveTo(120, 0, waitTime=0, humanLike=True)
+        near_duration = sum(sleeps)
+        sleeps.clear()
+
+        auto.MoveTo(1200, 0, waitTime=0, humanLike=True)
+        far_duration = sum(sleeps)
+
+        self.assertGreater(far_duration, near_duration)
+
+    def test_control_human_like_large_target_shortens_default_duration_range(self):
+        moves = []
+
+        class FakeRect:
+            left = 0
+            top = 0
+            right = 200
+            bottom = 200
+
+            def width(self):
+                return self.right - self.left
+
+            def height(self):
+                return self.bottom - self.top
+
+        class FakeControl(auto.Control):
+            def __init__(self):
+                pass
+
+            @property
+            def BoundingRectangle(self):
+                return FakeRect()
+
+        self._patch('MoveTo', lambda x, y, moveSpeed=1, waitTime=0, humanLike=None, curveFunc=None, duration=None, durationRange=None: moves.append(durationRange))
+
+        FakeControl().MoveCursorToInnerPos(humanLike=True, jitter=0)
+
+        self.assertEqual(moves, [(0.13999999999999999, 0.84)])
 
     def test_move_to_uses_custom_curve_when_human_like(self):
         positions = []
@@ -56,7 +157,7 @@ class HumanLikeApiTest(unittest.TestCase):
         self._patch('GetCursorPos', lambda: (0, 0))
         self._patch('SetCursorPos', lambda x, y: True)
         auto.time.sleep = lambda seconds: sleeps.append(seconds)
-        auto.random.uniform = lambda left, right: (left + right) / 2
+        self._patch_random('uniform', lambda left, right: (left + right) / 2)
 
         auto.MoveTo(120, 0, waitTime=0, humanLike=True, duration=0.6)
 
@@ -100,7 +201,7 @@ class HumanLikeApiTest(unittest.TestCase):
 
         self._patch('SendUnicodeChar', lambda char, charMode=True: sent_chars.append(char) or 2)
         auto.time.sleep = lambda seconds: sleeps.append(seconds)
-        auto.random.uniform = lambda left, right: (left + right) / 2
+        self._patch_random('uniform', lambda left, right: (left + right) / 2)
 
         auto.SendKeys('ab', waitTime=0, humanLike=True, intervalRange=(0.2, 0.4))
 
@@ -113,7 +214,7 @@ class HumanLikeApiTest(unittest.TestCase):
 
         self._patch('_SendMouseWheel', lambda delta: deltas.append(delta) or 1)
         auto.time.sleep = lambda seconds: sleeps.append(seconds)
-        auto.random.uniform = lambda left, right: (left + right) / 2
+        self._patch_random('uniform', lambda left, right: (left + right) / 2)
 
         auto.WheelDown(wheelTimes=2, waitTime=0, humanLike=True, intervalRange=(0.2, 0.4))
 

@@ -198,6 +198,43 @@ auto.WaitUntilExists(control, timeout=10)
 auto.WaitUntilDisappear(control, timeout=5)
 ```
 
+### UI Automation Event Listening
+
+`EventHub` can listen to UI Automation events such as focus changes, window opened events, and property changes. Event delivery depends on COM message pumping; `EventHub(..., autoPump=True)` starts a background pump thread. Keep callbacks lightweight.
+
+Typical use cases are places where event-driven waiting is cleaner than polling:
+
+- Wait for a login, save, or export dialog to open before finding its controls.
+- Wait for a button, menu item, or text box to become enabled before clicking or typing.
+- Record focus changes while debugging or building a simple script recorder.
+
+```python
+import time
+import uiautomation as auto
+from uiautomation import uiautomation as auto_core
+
+hub = auto.EventHub(auto_core._AutomationClient.instance().IUIAutomation)
+
+def on_focus(sender):
+    control = auto.Control.CreateControlFromElement(sender)
+    print(control.ControlTypeName, control.Name)
+
+with hub.listen_focus_changed(on_focus):
+    time.sleep(10)
+```
+
+Property waits can avoid polling when the current value is not ready:
+
+```python
+value = auto.WaitForProperty(
+    button,
+    auto.PropertyId.IsEnabledProperty,
+    lambda current: bool(current),
+    timeout=10,
+    hub=hub,
+)
+```
+
 ### Recursive FindAll and Tab Utilities
 
 Windows with tab controls can be automated with `FindAll()` and tab helpers:
@@ -230,17 +267,258 @@ tab_urls = auto.GetAllTabUrls(window)
 
 `FindAll()` supports `maxDepth` to avoid walking extremely large UI trees indefinitely. Current-tab detection first uses `SelectionItemPattern.IsSelected`, then falls back to keyboard-focus properties. Tab switching prefers `SelectionItemPattern.Select()` and falls back to `Click()`. `SwitchToTabByUrl()` supports substring URL matching by default. `GetTabUrl()` and `GetAllTabUrls()` switch tabs to read the active address bar and then restore the originally selected tab when possible.
 
+### Chromium Browser Facade
+
+Version 0.0.7 adds `Browser`, a high-level facade for a caller-provided Chromium
+window. It reuses the existing tab and URL helpers, locates localized address
+bars, and waits for a navigation change followed by stable UIA state.
+
+### Safe Top-Level Window Enumeration
+
+Version 0.0.8 adds `GetTopLevelWindowHandles()` and `GetTopLevelControls()`.
+They enumerate top-level windows through Win32 `EnumWindows` before optionally
+converting each HWND to a UI Automation control. Prefer these helpers when
+enumerating desktop windows instead of walking `GetRootControl().GetChildren()`;
+individual UIA providers can still fail during `ControlFromHandle()`.
+
+```python
+handles = auto.GetTopLevelWindowHandles()
+windows = auto.GetTopLevelControls()
+```
+
+### Non-UIA Windows
+
+`NonUIAWindow` is a separate HWND-based facade for windows that do not expose
+reliable UI Automation controls. Use `WindowControl` and other `Control`
+classes for UIA-capable applications; use `NonUIAWindow` for window-level
+automation, screenshots, template matching, OCR, and screen-coordinate input.
+
+```python
+window = auto.NonUIAWindow(
+    title_keyword="My App",
+    class_name="MyWindowClass",
+)
+
+window.activate()
+window.click(120, 48)  # relative to the window's top-left corner
+window.send_keys("hello")
+window.screenshot("window.png")
+
+match = window.find_image("save.png", confidence=0.9)
+window.click_image("save.png", timeout=5)
+```
+
+Pass `hwnd` when it is already known; it takes priority over keywords. Without
+an HWND, `title_keyword` and `class_name` each match by exact value or
+substring. A lookup that matches zero or multiple windows raises `LookupError`.
+
+`to_bitmap()` tries `PrintWindow` first and falls back to a Win32/GDI screen
+capture when needed. Image matching is automatically limited to the current
+window rectangle. `click_image()` validates the latest window bounds before
+clicking the matched center.
+
+`close()` sends `WM_CLOSE` by default, so an application can close its window
+while keeping background processes alive. Pass `terminateProcess=True` to
+force-stop the owning process; add `killProcessTree=True` to stop its child
+processes too. Forced termination does not save unsaved application data.
+
+```python
+window.close()
+window.close(terminateProcess=True, killProcessTree=True)
+
+# Stop a known application root process and all of its descendants.
+auto.TerminateProcessTree(root_process_id)
+```
+
+If an application destroys its HWND after `hide()` or `set_topmost()`, those
+methods return `False` instead of reporting a successful state change.
+
+OCR is optional:
+
+```powershell
+pip install "uiautomation-new[ocr]"
+```
+
+```python
+match = window.find_text("OK", minScore=0.8, offscreen=True)
+window.click_text("OK", minScore=0.8, offscreen=True)
+```
+
+If a window later exposes usable UIA controls, conversion is explicit and
+optional:
+
+```python
+uia_window = window.to_uia_control()
+if uia_window:
+    uia_window.ButtonControl(Name="OK").Click()
+```
+
+```python
+import uiautomation as auto
+
+window = auto.WindowControl(
+    ClassName="Chrome_WidgetWin_1",
+    RegexName=".*Google Chrome",
+)
+browser = auto.Browser(window)
+
+browser.navigate("https://example.com", timeout=30)
+print(browser.get_current_url())
+print(browser.get_current_tab().Name)
+
+browser.select_tab("Example Domain")
+browser.select_tab_by_url("example.com")
+for tab in browser.get_all_tab_urls():
+    print(tab["index"], tab["name"], tab["url"])
+```
+
+`Browser` currently targets Chromium windows such as Chrome and Edge. Pass the
+window explicitly to avoid attaching to an unintended browser instance. Page
+loading is inferred from URL, title, and document state; it is not a guarantee
+that a web application has completed every background request. Renderer content
+still requires the browser accessibility configuration described below.
+
+P1 also provides factories that filter the matching Chromium window by process
+name, plus browser-standard history commands:
+
+```python
+chrome = auto.Chrome(title="Example Domain")
+edge = auto.Edge(title="Example Domain")
+
+chrome.back()
+chrome.forward()
+chrome.reload()
+document = chrome.get_current_document()
+```
+
+The factories raise `LookupError` when the requested executable is not running
+or no window title matches. `get_current_document()` prefers a visible
+`DocumentControl`; renderer content requires `--force-renderer-accessibility`.
+When no browser history entry exists, `back()` and `forward()` return `False`
+after the default one-second `no_change_timeout` rather than waiting for the
+full navigation timeout. `reload()` waits for stable UIA state even when the
+URL does not change; use `wait=False` when only issuing the shortcut matters.
+
+The real browser integration test starts an isolated temporary profile and is
+disabled by default:
+
+```powershell
+$env:UIAUTOMATION_RUN_BROWSER_INTEGRATION = "1"
+$env:UIAUTOMATION_BROWSER = "chrome" # or "edge" or "firefox"
+python tests\test_browser_integration.py
+```
+
+### Firefox Profile and Page Extraction
+
+Firefox can use the same facade after locating its top-level window and passing
+`FIREFOX_PROFILE`. Its address-bar profile supports the standard labels and
+the variable search-engine label used by Firefox.
+
+```python
+firefox_window = auto.WindowControl(
+    ClassName="MozillaWindowClass",
+    SubName="Example Domain",
+)
+firefox = auto.Browser(firefox_window, profile=auto.FIREFOX_PROFILE)
+```
+
+Extract UIA content from the active document:
+
+```python
+links = browser.get_all_links()
+for link in links:
+    print(link.Name)
+
+text = browser.get_all_text()
+print(text)
+```
+
+`get_all_text()` prefers `TextPattern` and falls back to visible `TextControl`
+names. Chromium may expose those controls through the window tree rather than
+as direct document children; the facade filters that fallback to controls with
+a `DocumentControl` ancestor. UIA text is not a DOM serialization and may omit
+content that the browser accessibility provider does not expose.
+
+### Browser Tabs and JavaScript Modes
+
+Use browser-standard shortcuts to create or close tabs. `new_tab(url)` opens a
+URL in the newly active tab. `close_tab()` closes the active tab by default,
+closes one zero-based index, or closes every tab matching title and URL filters.
+
+```python
+browser.new_tab()
+browser.new_tab("https://example.com")
+browser.close_tab()
+browser.close_tab(2)
+browser.close_tab(
+    "Example Domain",
+    url="https://example.com/orders/42",
+    exact=True,
+)
+```
+
+For `close_tab()`, an integer `tab` is always treated as the tab index and
+ignores `url`, so it closes only that tab. A non-empty string `tab` closes all
+title matches; add a non-empty `url` to require both values. Pass `tab=""`
+with a URL to close all URL matches. Matching tabs are closed in descending
+index order so index changes after each close do not affect later matches.
+Passing both `tab=""` and `url=""` raises `ValueError`.
+
+For explicit page-side automation, the default JavaScript mode enters a
+`javascript:` URL through the address bar:
+
+```python
+browser.execute_javascript("document.title = 'Ready'")
+```
+
+Use `method="console"` when the script must be issued through DevTools. It
+focuses the Console prompt and types the script directly, avoiding DevTools
+paste protection. If this call opens DevTools, it closes it after execution by
+default; set `close_console=False` to leave it open. A Console that was already
+open before the call is never toggled or closed.
+
+```python
+browser.execute_javascript(
+    "document.title = 'Ready'",
+    method="console",
+    close_console=True,
+)
+```
+
+Set `paste=True` to use the text clipboard instead. The facade restores the
+prior text clipboard value before returning. Some DevTools sessions block
+pasting until the user enters `allow pasting`; pass `allow_pasting=True` to
+attempt that input first:
+
+```python
+browser.execute_javascript(
+    "document.title = 'Ready'",
+    method="console",
+    paste=True,
+    allow_pasting=True,
+)
+```
+
+Chrome may intentionally reject an automated `allow pasting` entry as part of
+its self-XSS protection. In that case, type the phrase once in the DevTools
+console manually, then call the `paste=True` mode. Neither mode retrieves a
+JavaScript return value or bypasses browser security policy. The caller is
+responsible for the script's effects.
+
 ### pynput Hotkey Helper
 
 ```python
 auto.Press_Hotkey("ctrl", "a")
 auto.Press_Hotkey("backspace")
 auto.Press_Hotkey("ctrl", "shift", "a")
+auto.Press_Hotkey("shift", "f10")
 
 edit.Press_Hotkey("ctrl", "a")
 ```
 
 `pynput` is installed automatically with `uiautomation-new`.
+All named `pynput` keys can be passed as lowercase strings, including
+`f1` through `f24`, `print_screen`, `caps_lock`, and media keys.
 
 ### Screenshot, Highlight, and UI Tree Export
 
@@ -284,12 +562,10 @@ def get_browser_object(shop_name, class_name=None):
     return window
 
 def get_all_window_controls():
-    # 1. 获取桌面根控件（即所有顶级窗口的父控件）
-    root = auto.GetRootControl()
-    # 2. 获取所有顶级窗口（直接子控件）
-    top_windows = root.GetChildren()
+    # 1. Safely enumerate visible top-level windows through Win32.
+    top_windows = auto.GetTopLevelControls()
     print(f"共找到 {len(top_windows)} 个顶级窗口：\n")
-    # 3. 遍历并打印每个窗口的信息
+    # 2. 遍历并打印每个窗口的信息
     for i, window in enumerate(top_windows):
         try:
             print(f"【窗口 {i + 1}】")
@@ -388,6 +664,19 @@ match = auto.FindImageOnScreen("button.png", confidence=0.9)
 match = auto.WaitImageAppear("button.png", timeout=10)
 auto.ClickImage("button.png", timeout=10)
 
+# The template can also be encoded image bytes.
+with open("button.png", "rb") as f:
+    image_bytes = f.read()
+match = auto.FindImageOnScreen(image_bytes, confidence=0.9)
+
+# A captured Bitmap can be converted to PNG bytes directly.
+root = auto.GetRootControl()
+bitmap = root.ToBitmap(100, 200, 500, 300)
+if bitmap:
+    with bitmap:
+        png_bytes = bitmap.Bytes
+        # Use bitmap.ToBytes('jpg') or bitmap.ToBytes('BGRA') for other formats.
+
 # DPI/resolution-tolerant multi-scale matching.
 match = auto.FindImageOnScreen(
     "button.png",
@@ -434,7 +723,7 @@ original template size. It returns screen coordinates correctly for restricted r
 and virtual desktops. This is useful for custom-rendered UI that does not expose reliable
 UIAutomation controls. OpenCV and NumPy are installed automatically with the package.
 
-### PaddleOCR Text Position Clicks
+### RapidOCR Text Position Clicks
 
 OCR helpers are useful for UIA-invisible text, self-drawn controls, web pages, Canvas, and image-like buttons. Install the OCR extra when needed:
 
@@ -442,27 +731,45 @@ OCR helpers are useful for UIA-invisible text, self-drawn controls, web pages, C
 pip install "uiautomation-new[ocr]"
 ```
 
-Default PaddleOCR settings:
+Create a reusable RapidOCR instance. `params` are initialization parameters for
+`RapidOCR(params=...)`; they are merged with the library defaults, which use
+ONNXRuntime for detection, classification, and recognition:
 
 ```python
-ocr = auto.CreatePaddleOCR(
-    text_detection_model_name="PP-OCRv6_medium_det",
-    text_recognition_model_name="PP-OCRv6_medium_rec",
-    use_textline_orientation=False,
-    use_doc_orientation_classify=False,
-    use_doc_unwarping=False,
+ocr = auto.CreateRapidOCR(
+    params={
+        "Global.text_score": 0.8,
+        "Global.log_level": "warning",
+        "Rec.lang_type": "en",
+    },
 )
 ```
 
-Recognize text positions from an image file:
+Call `rapidOCR_img()` directly when the raw RapidOCR `result_json` is needed.
+Its `params` argument configures engine creation, while keyword arguments are
+passed to the recognition call:
+
+```python
+result_json = auto.rapidOCR_img(
+    "control.png",
+    params={"Global.text_score": 0.8},
+    use_cls=False,
+    text_score=0.8,
+)
+print(result_json)
+# [{"box": [[10, 20], [120, 20], [120, 50], [10, 50]],
+#   "txt": "Login", "score": 0.998}]
+```
+
+Recognize normalized text positions from an image file:
 
 ```python
 positions = auto.OCRImageTextPositions(
     "control.png",
-    text="登录",
+    text="Login",
     minScore=0.8,
     ocr=ocr,
-    predictArgs={"text_det_limit_side_len": 256},
+    predictArgs={"use_cls": False, "text_score": 0.8},
 )
 
 for item in positions:
@@ -510,12 +817,13 @@ def text_click():
         # 如果控件/窗口被其他顶层窗口遮挡
         offscreen=True,
         ocrArgs={
-            "text_detection_model_name": "PP-OCRv6_medium_det",
-            "text_recognition_model_name": "PP-OCRv6_medium_rec",
+            "Global.text_score": 0.8,
+            "Rec.lang_type": "ch",
         },
-        # 调整图片缩放限制
+        # RapidOCR 本次识别参数
         predictArgs={
-            "text_det_limit_side_len": 256,
+            "use_cls": False,
+            "text_score": 0.8,
         },
         # SafeClick 开启由Click进行兜底点击
         safeClickArgs={
@@ -525,7 +833,7 @@ def text_click():
     print(match)
 ```
 
-`OCRClickText()` screenshots the control through `Screenshot()` / `ToBitmap()`, runs PaddleOCR, matches text, converts OCR image coordinates to screen coordinates, and clicks with `SafeClick()`. `center` is the OCR center inside the screenshot image; `screen_center` is `center` plus the screenshot's actual desktop offset, so it can be used for Windows screen clicks. `PaddleOCR(...)` arguments are passed with `ocrArgs={...}` or by creating an OCR instance with `CreatePaddleOCR(...)`. `ocr.predict(...)` arguments are passed with `predictArgs={...}`. OCR results are normalized to dictionaries with `text`, `score`, `box`, `center`, `screen_box`, and `screen_center`.
+`OCRClickText()` screenshots the control through `Screenshot()` / `ToBitmap()`, runs RapidOCR, matches text, converts OCR image coordinates to screen coordinates, and clicks with `SafeClick()`. `center` is the OCR center inside the screenshot image; `screen_center` is `center` plus the screenshot's actual desktop offset, so it can be used for Windows screen clicks. `ocrArgs={...}` are passed to `RapidOCR(params=...)`, or create and reuse an OCR instance with `CreateRapidOCR(params=...)`. `predictArgs={...}` are passed to the RapidOCR recognition call, for example `use_cls`, `use_det`, `use_rec`, `text_score`, `box_thresh`, and `unclip_ratio`. OCR results are normalized to dictionaries with `text`, `score`, `box`, `center`, `screen_box`, and `screen_center`.
 
 ## Publishing Notes
 
@@ -592,7 +900,8 @@ Run '**automation.py -h**'
 
 Understand the arguments of automation.py, and try the following examples:  
 **automation.py -t 0 -n**, print current active window's controls, show full name  
-**automation.py -r -d 1 -t 0**, print desktop (the root of control tree) and its children (top level windows)  
+**automation.py -r -d 1 -t 0**, print top-level windows through Win32 `EnumWindows`
+**automation.py -r -u -d 1 -t 0**, use the original UI Automation Desktop tree
 
 ![top level windows](images/automation_toplevels.png)
 

@@ -13,6 +13,7 @@ def usage():
         you can delay a few seconds and make a window active so automation can enumerate the active window
 <Color=Cyan>-d</Color>      enumerate tree <Color=Cyan>depth</Color>, this must be an integer, if it is null, enumerate the whole tree
 <Color=Cyan>-r</Color>      enumerate from <Color=Cyan>root</Color>:Desktop window, if it is null, enumerate from foreground window
+<Color=Cyan>-u</Color>      with <Color=Cyan>-r</Color>, use the original UI Automation Desktop tree instead of Win32 top-level window enumeration
 <Color=Cyan>-f</Color>      enumerate from <Color=Cyan>focused</Color> control, if it is null, enumerate from foreground window
 <Color=Cyan>-c</Color>      enumerate the control under <Color=Cyan>cursor</Color>, if depth is < 0, enumerate from its ancestor up to depth
 <Color=Cyan>-a</Color>      show <Color=Cyan>ancestors</Color> of the control under cursor
@@ -28,7 +29,8 @@ chcp 65001, set active code page to utf-8
 
 examples:
 automation.py -t3
-automation.py -t3 -r -d1 -m -n
+automation.py -t3 -r -d1 -n
+automation.py -t3 -r -u -d1 -n
 automation.py -c -t3
 
 """, writeToFile=False)
@@ -37,10 +39,11 @@ automation.py -c -t3
 def main():
     import getopt
     auto.Logger.Write('UIAutomation {} (Python {}.{}.{}, {} bit)\n'.format(auto.VERSION, sys.version_info.major, sys.version_info.minor, sys.version_info.micro, 64 if sys.maxsize > 0xFFFFFFFF else 32))
-    options, args = getopt.getopt(sys.argv[1:], 'hrfcanpd:t:',
+    options, args = getopt.getopt(sys.argv[1:], 'hrufcanpd:t:',
                                   ['help', 'root', 'focus', 'cursor', 'ancestor', 'showAllName', 'depth=',
-                                   'time='])
+                                   'time=', 'uia-root'])
     root = False
+    uiaRoot = False
     focus = False
     cursor = False
     ancestor = False
@@ -56,6 +59,8 @@ def main():
         elif o in ('-r', '-root'):
             root = True
             foreground = False
+        elif o in ('-u', '--uia-root'):
+            uiaRoot = True
         elif o in ('-f', '-focus'):
             focus = True
             foreground = False
@@ -78,7 +83,8 @@ def main():
         time.sleep(seconds)
     auto.Logger.ColorfullyLog('Starts, Current Cursor Position: <Color=Cyan>{}</Color>'.format(auto.GetCursorPos()))
     control = None
-    if root:
+    safeRootEnumeration = root and not uiaRoot and depth > 0
+    if root and not safeRootEnumeration:
         control = auto.GetRootControl()
     if focus:
         control = auto.GetFocusedControl()
@@ -95,6 +101,16 @@ def main():
             auto.EnumAndLogControlAncestors(control, showAllName, showPid)
         else:
             auto.Logger.Write('IUIAutomation returns null element under cursor\n', auto.ConsoleColor.Yellow)
+    elif safeRootEnumeration:
+        childDepth = depth - 1
+        for topLevelControl in auto.GetTopLevelControls():
+            auto.EnumAndLogControl(
+                topLevelControl,
+                childDepth,
+                showAllName,
+                showPid,
+                startDepth=1,
+            )
     else:
         indent = 0
         if not control:

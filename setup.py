@@ -46,7 +46,7 @@ setup(
     author='lw',
     author_email='',
     keywords='windows ui automation uiautomation inspect',
-    url='',
+    url='https://github.com/pythonlw/Python-UIAutomation-for-Windows',
     platforms='Windows Only',
     packages=find_packages(),
     include_package_data=False,
@@ -74,8 +74,8 @@ setup(
         # Their dependencies are now installed by default.
         'visual': [],
         'input-fallback': [],
-        'ocr': ['paddleocr>=3.0.0'],
-        'dev': ['build>=1.2.0', 'twine>=5.0.0', 'wheel>=0.42.0'],
+        'ocr': ['rapidocr>=3.9.0', 'rapidfuzz>=3.0.0', 'onnxruntime>=1.28.0'],
+        'dev': ['build>=1.2.0', 'rapidfuzz>=3.0.0', 'twine>=5.0.0', 'wheel>=0.42.0'],
     },
     cmdclass=cmdclass,
 )

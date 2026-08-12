@@ -35,6 +35,11 @@ SPECIAL_KEYS: Dict[str, Any] = {
     'win': Key.cmd,
     'cmd': Key.cmd,
 }
+SPECIAL_KEYS.update({
+    key.name.lower(): key
+    for key in Key
+    if key.name is not None
+})
 
 _MODIFIER_NAMES = {'ctrl', 'control', 'alt', 'shift', 'win', 'cmd'}
 

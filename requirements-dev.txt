@@ -4,6 +4,7 @@ Pillow>=10.0.0
 numpy>=1.24.0
 opencv-python>=4.8.0
 pynput>=1.7.6
+rapidfuzz>=3.0.0
 build>=1.2.0
 twine>=5.0.0
 wheel>=0.42.0

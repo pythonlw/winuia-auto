@@ -11,3 +11,4 @@ verification_dist_*
 *.egg-info
 src
 .idea
+docs
