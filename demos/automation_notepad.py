@@ -6,17 +6,17 @@ import time
 import subprocess
 import ctypes
 
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # not required after 'pip install uiautomation'
-import uiautomation as auto
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # not required after 'pip install winuia'
+import winuia as auto
 
-text = """The uiautomation module
+text = """The winuia module
 
 This module is for UIAutomation on Windows(Windows XP with SP3, Windows Vista and Windows 7/8/8.1/10).
 It supports UIAutomation for the applications which implmented IUIAutomation, such as MFC, Windows Form, WPF, Modern UI(Metro UI), Qt and Firefox.
 
-Run 'automation.py -h' for help.
+Run 'winuia -h' for help.
 
-uiautomation is shared under the Apache Licene 2.0.
+winuia is shared under the Apache Licene 2.0.
 This means that the code can be freely copied and distributed, and costs nothing to use.
 
 代码原理介绍: http://www.cnblogs.com/Yinkaisheng/p/3444132.html

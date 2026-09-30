@@ -6,7 +6,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from uiautomation import uiautomation as auto
+from winuia import winuia as auto
 
 
 class FakeRapidResult:

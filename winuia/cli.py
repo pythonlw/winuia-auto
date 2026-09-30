@@ -1,9 +1,10 @@
 #!python3
 # -*- coding:utf-8 -*-
+"""Command line tool that writes the UI Automation control tree to console and log file."""
 import sys
 import time
 
-import uiautomation as auto
+import winuia as auto
 
 
 def usage():
@@ -28,17 +29,17 @@ chcp 936, set active code page to gbk
 chcp 65001, set active code page to utf-8
 
 examples:
-automation.py -t3
-automation.py -t3 -r -d1 -n
-automation.py -t3 -r -u -d1 -n
-automation.py -c -t3
+winuia -t3
+winuia -t3 -r -d1 -n
+winuia -t3 -r -u -d1 -n
+winuia -c -t3
 
 """, writeToFile=False)
 
 
 def main():
     import getopt
-    auto.Logger.Write('UIAutomation {} (Python {}.{}.{}, {} bit)\n'.format(auto.VERSION, sys.version_info.major, sys.version_info.minor, sys.version_info.micro, 64 if sys.maxsize > 0xFFFFFFFF else 32))
+    auto.Logger.Write('winuia {} (Python {}.{}.{}, {} bit)\n'.format(auto.VERSION, sys.version_info.major, sys.version_info.minor, sys.version_info.micro, 64 if sys.maxsize > 0xFFFFFFFF else 32))
     options, args = getopt.getopt(sys.argv[1:], 'hrufcanpd:t:',
                                   ['help', 'root', 'focus', 'cursor', 'ancestor', 'showAllName', 'depth=',
                                    'time=', 'uia-root'])

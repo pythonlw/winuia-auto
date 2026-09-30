@@ -1,10 +1,11 @@
 import os
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import uiautomation as auto
+import winuia as auto
 
 
 class EventsApiTest(unittest.TestCase):
@@ -27,7 +28,7 @@ class EventsApiTest(unittest.TestCase):
             def RemoveFocusChangedEventHandler(self, handler):
                 calls.append(('remove_focus', handler))
 
-        from uiautomation.events import EventHub
+        from winuia.events import EventHub
 
         hub = EventHub(automation=FakeAutomation(), autoPump=False)
         with hub.listen_focus_changed(lambda sender: None):
@@ -38,7 +39,7 @@ class EventsApiTest(unittest.TestCase):
         self.assertEqual(len(hub._handlers), 0)
 
     def test_focus_handler_forwards_sender_and_swallows_user_exceptions(self):
-        from uiautomation.events import _FocusChangedHandler
+        from winuia.events import _FocusChangedHandler
 
         seen = []
         _FocusChangedHandler(lambda sender: seen.append(sender)).HandleFocusChangedEvent('sender')
@@ -47,7 +48,7 @@ class EventsApiTest(unittest.TestCase):
         _FocusChangedHandler(lambda sender: (_ for _ in ()).throw(RuntimeError('boom'))).HandleFocusChangedEvent('sender')
 
     def test_focus_handler_declares_com_interface_when_available(self):
-        from uiautomation.events import IUIAutomationFocusChangedEventHandler, _FocusChangedHandler
+        from winuia.events import IUIAutomationFocusChangedEventHandler, _FocusChangedHandler
 
         if IUIAutomationFocusChangedEventHandler is None:
             self.skipTest('UIAutomation focus changed COM interface is unavailable')
@@ -67,7 +68,7 @@ class EventsApiTest(unittest.TestCase):
             def RemoveAutomationEventHandler(self, eventId, element, handler):
                 calls.append(('remove_event', eventId, element, handler))
 
-        from uiautomation.events import EventHub
+        from winuia.events import EventHub
 
         hub = EventHub(automation=FakeAutomation(), autoPump=False)
         with hub.listen_automation_event(auto.EventId.WindowOpenedEvent, lambda sender, event_id: None):
@@ -77,7 +78,7 @@ class EventsApiTest(unittest.TestCase):
         self.assertEqual(calls[-1][0], 'remove_event')
 
     def test_wait_for_property_returns_when_predicate_matches_current_value(self):
-        from uiautomation.events import WaitForProperty
+        from winuia.events import WaitForProperty
 
         class FakeControl:
             def GetPropertyValue(self, propertyId):
@@ -99,7 +100,7 @@ class EventsApiTest(unittest.TestCase):
         class FakeControl:
             Element = 'element'
 
-        from uiautomation.events import EventHub
+        from winuia.events import EventHub
 
         hub = EventHub(automation=FakeAutomation(), autoPump=False)
         with hub.listen_property_changed(FakeControl(), [auto.PropertyId.NameProperty], lambda sender, pid, value: None):
@@ -111,6 +112,46 @@ class EventsApiTest(unittest.TestCase):
     def test_top_level_exports_event_helpers(self):
         self.assertTrue(hasattr(auto, 'EventHub'))
         self.assertTrue(hasattr(auto, 'WaitForProperty'))
+
+
+    def test_create_add_and_remove_focus_changed_event_handler(self):
+        calls = []
+
+        class FakeAutomation:
+            def AddFocusChangedEventHandler(self, cacheRequest, handler):
+                calls.append(('add_focus', cacheRequest, handler))
+
+            def RemoveFocusChangedEventHandler(self, handler):
+                calls.append(('remove_focus', handler))
+
+        handler = auto.CreateFocusChangedEventHandler(lambda sender: None)
+        self.assertIs(auto.AddFocusChangedEventHandler(handler, FakeAutomation()), handler)
+        self.assertEqual(calls[0][0], 'add_focus')
+        self.assertIs(calls[0][2], handler)
+
+        self.assertTrue(auto.RemoveFocusChangedEventHandler(handler))
+        self.assertEqual(calls[-1][0], 'remove_focus')
+        self.assertIs(calls[-1][1], handler)
+
+    def test_add_focus_changed_event_handler_uses_default_automation_client(self):
+        calls = []
+
+        class FakeAutomation:
+            def AddFocusChangedEventHandler(self, cacheRequest, handler):
+                calls.append((cacheRequest, handler))
+
+            def RemoveFocusChangedEventHandler(self, handler):
+                calls.append(('remove', handler))
+
+        fakeClient = type('FakeClient', (), {'IUIAutomation': FakeAutomation()})()
+        handler = auto.CreateFocusChangedEventHandler(lambda sender: None)
+        with mock.patch('winuia.events._AutomationClient') as automationClient:
+            automationClient.instance.return_value = fakeClient
+            auto.AddFocusChangedEventHandler(handler)
+
+        self.assertEqual(len(calls), 1)
+        self.assertIs(calls[0][1], handler)
+        auto.RemoveFocusChangedEventHandler(handler)
 
 
 if __name__ == '__main__':

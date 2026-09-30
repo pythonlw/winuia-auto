@@ -6,7 +6,7 @@ import sys
 import time
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import uiautomation as auto
+import winuia as auto
 
 
 def slight_curve(start_x, start_y, target_x, target_y, t):
@@ -35,7 +35,7 @@ def main():
 
     edit.Click(humanLike=True, curveFunc=slight_curve, duration=0.8, jitter=4, waitTime=0.2)
     edit.SendKeys(
-        'Human-like input demo from uiautomation 0.0.5{Enter}',
+        'Human-like input demo from winuia 0.0.5{Enter}',
         humanLike=True,
         duration=0.6,
         intervalRange=(0.05, 0.16),

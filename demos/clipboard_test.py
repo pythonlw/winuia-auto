@@ -5,8 +5,8 @@ import sys
 import time
 import random
 from threading import Thread
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # not required after 'pip install uiautomation'
-import uiautomation as auto
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # not required after 'pip install winuia'
+import winuia as auto
 
 
 def threadFunc(num: int):

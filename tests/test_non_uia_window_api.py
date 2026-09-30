@@ -5,9 +5,9 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from uiautomation import uiautomation as auto
-from uiautomation.enums import SW
-from uiautomation.non_uia_window import NonUIAWindow
+from winuia import winuia as auto
+from winuia.enums import SW
+from winuia.non_uia_window import NonUIAWindow
 
 WM_CLOSE = 0x0010
 
@@ -47,7 +47,7 @@ class FakeBitmap:
 class NonUIAWindowApiTest(unittest.TestCase):
     def setUp(self):
         self._isWindow = mock.patch(
-            'uiautomation.non_uia_window.auto.IsWindow',
+            'winuia.non_uia_window.auto.IsWindow',
             return_value=True,
         )
         self._isWindow.start()
@@ -61,7 +61,7 @@ class NonUIAWindowApiTest(unittest.TestCase):
             {'hwnd': 102, 'title': 'Console', 'className': 'ConsoleWindow', 'processId': 20, 'visible': True},
         ]
 
-        with mock.patch('uiautomation.non_uia_window.auto.GetTopLevelWindowInfos', return_value=infos):
+        with mock.patch('winuia.non_uia_window.auto.GetAllTopLevelWindowInfos', return_value=infos):
             hwnd = NonUIAWindow._find_hwnd('Document', 'App')
 
         self.assertEqual(hwnd, 101)
@@ -72,7 +72,7 @@ class NonUIAWindowApiTest(unittest.TestCase):
             {'hwnd': 102, 'title': 'Console', 'className': 'ConsoleWindow', 'processId': 20, 'visible': True},
         ]
 
-        with mock.patch('uiautomation.non_uia_window.auto.GetTopLevelWindowInfos', return_value=infos):
+        with mock.patch('winuia.non_uia_window.auto.GetAllTopLevelWindowInfos', return_value=infos):
             window = NonUIAWindow(class_name='App')
 
         self.assertEqual(window.hwnd, 101)
@@ -83,7 +83,7 @@ class NonUIAWindowApiTest(unittest.TestCase):
             {'hwnd': 102, 'title': 'Document - Other', 'className': 'OtherWindow', 'processId': 10, 'visible': True},
         ]
 
-        with mock.patch('uiautomation.non_uia_window.auto.GetTopLevelWindowInfos', return_value=infos):
+        with mock.patch('winuia.non_uia_window.auto.GetAllTopLevelWindowInfos', return_value=infos):
             window = NonUIAWindow(title_keyword='Document', class_name='App')
 
         self.assertEqual(window.hwnd, 101)
@@ -94,7 +94,7 @@ class NonUIAWindowApiTest(unittest.TestCase):
             {'hwnd': 102, 'title': 'Console', 'className': 'ConsoleWindow', 'processId': 20, 'visible': True},
         ]
 
-        with mock.patch('uiautomation.non_uia_window.auto.GetTopLevelWindowInfos', return_value=infos):
+        with mock.patch('winuia.non_uia_window.auto.GetAllTopLevelWindowInfos', return_value=infos):
             window = NonUIAWindow(title_keyword='Document')
 
         self.assertEqual(window.hwnd, 101)
@@ -104,7 +104,7 @@ class NonUIAWindowApiTest(unittest.TestCase):
             {'hwnd': 101, 'title': 'Document - App', 'className': 'AppWindow', 'processId': 10, 'visible': False},
         ]
 
-        with mock.patch('uiautomation.non_uia_window.auto.GetTopLevelWindowInfos',
+        with mock.patch('winuia.non_uia_window.auto.GetAllTopLevelWindowInfos',
                         return_value=infos) as get_infos:
             window = NonUIAWindow(title_keyword='Document')
 
@@ -117,7 +117,7 @@ class NonUIAWindowApiTest(unittest.TestCase):
                 mock.patch.object(auto, 'GetWindowClassName', side_effect=['EditorWindow', 'ConsoleWindow']), \
                 mock.patch.object(auto, 'GetWindowProcessId', side_effect=[10, 20]), \
                 mock.patch.object(auto, 'IsWindowVisible', side_effect=[True, False]):
-            infos = auto.GetTopLevelWindowInfos(visibleOnly=False)
+            infos = auto.GetAllTopLevelWindowInfos(visibleOnly=False)
 
         self.assertEqual(
             infos,
@@ -142,7 +142,7 @@ class NonUIAWindowApiTest(unittest.TestCase):
     def test_restore_returns_true_when_show_window_restores_a_hidden_window(self):
         window = NonUIAWindow(101)
 
-        with mock.patch('uiautomation.non_uia_window.auto.ShowWindow', return_value=False), \
+        with mock.patch('winuia.non_uia_window.auto.ShowWindow', return_value=False), \
                 mock.patch.object(window, '_update_rect'), \
                 mock.patch.object(window, 'exists', return_value=True), \
                 mock.patch.object(window, 'is_visible', return_value=True):
@@ -155,7 +155,7 @@ class NonUIAWindowApiTest(unittest.TestCase):
             {'hwnd': 103, 'title': 'Document - App', 'className': 'AppWindow', 'processId': 20, 'visible': False},
         ]
 
-        with mock.patch('uiautomation.non_uia_window.auto.GetTopLevelWindowInfos', return_value=infos):
+        with mock.patch('winuia.non_uia_window.auto.GetAllTopLevelWindowInfos', return_value=infos):
             windows = NonUIAWindow.find_all(
                 title='Document - App',
                 className='AppWindow',
@@ -170,24 +170,24 @@ class NonUIAWindowApiTest(unittest.TestCase):
             {'hwnd': 102, 'title': 'Document - App', 'className': 'AppWindow', 'processId': 10, 'visible': True},
         ]
 
-        with mock.patch('uiautomation.non_uia_window.auto.GetTopLevelWindowInfos', return_value=infos):
+        with mock.patch('winuia.non_uia_window.auto.GetAllTopLevelWindowInfos', return_value=infos):
             with self.assertRaisesRegex(LookupError, '(?i)multiple'):
                 NonUIAWindow.find_one(title='Document - App')
 
     def test_from_handle_rejects_invalid_window_handle(self):
-        with mock.patch('uiautomation.non_uia_window.auto.IsWindow', return_value=False):
+        with mock.patch('winuia.non_uia_window.auto.IsWindow', return_value=False):
             with self.assertRaisesRegex(ValueError, 'valid window handle'):
                 NonUIAWindow.from_handle(999)
 
     def test_window_management_methods_use_native_functions(self):
         window = NonUIAWindow(101)
 
-        with mock.patch('uiautomation.non_uia_window.auto.ActivateNativeWindow', return_value=True) as activate, \
-                mock.patch('uiautomation.non_uia_window.auto.ShowWindow', return_value=True) as show, \
-                mock.patch('uiautomation.non_uia_window.auto.MoveWindow', return_value=True) as move, \
-                mock.patch('uiautomation.non_uia_window.auto.SetWindowTopmost', return_value=True) as topmost, \
-                mock.patch('uiautomation.non_uia_window.auto.PostMessage', return_value=True) as post, \
-                mock.patch('uiautomation.non_uia_window.auto.IsWindowVisible',
+        with mock.patch('winuia.non_uia_window.auto.ActivateNativeWindow', return_value=True) as activate, \
+                mock.patch('winuia.non_uia_window.auto.ShowWindow', return_value=True) as show, \
+                mock.patch('winuia.non_uia_window.auto.MoveWindow', return_value=True) as move, \
+                mock.patch('winuia.non_uia_window.auto.SetWindowTopmost', return_value=True) as topmost, \
+                mock.patch('winuia.non_uia_window.auto.PostMessage', return_value=True) as post, \
+                mock.patch('winuia.non_uia_window.auto.IsWindowVisible',
                            side_effect=[False, True]):
             self.assertTrue(window.activate(waitTime=0))
             self.assertTrue(window.hide())
@@ -225,9 +225,9 @@ class NonUIAWindowApiTest(unittest.TestCase):
     def test_restore_raises_when_target_has_higher_integrity(self):
         window = NonUIAWindow(101)
 
-        with mock.patch('uiautomation.non_uia_window.auto.CanManageNativeWindow',
+        with mock.patch('winuia.non_uia_window.auto.CanManageNativeWindow',
                         return_value=False, create=True), \
-                mock.patch('uiautomation.non_uia_window.auto.ShowWindow') as show:
+                mock.patch('winuia.non_uia_window.auto.ShowWindow') as show:
             with self.assertRaisesRegex(PermissionError, 'administrator'):
                 window.restore()
 
@@ -236,11 +236,11 @@ class NonUIAWindowApiTest(unittest.TestCase):
     def test_show_uses_resulting_visibility_instead_of_showwindow_return_value(self):
         window = NonUIAWindow(101)
 
-        with mock.patch('uiautomation.non_uia_window.auto.CanManageNativeWindow',
+        with mock.patch('winuia.non_uia_window.auto.CanManageNativeWindow',
                         return_value=True, create=True), \
-                mock.patch('uiautomation.non_uia_window.auto.ShowWindow',
+                mock.patch('winuia.non_uia_window.auto.ShowWindow',
                            return_value=False) as show, \
-                mock.patch('uiautomation.non_uia_window.auto.IsWindowVisible',
+                mock.patch('winuia.non_uia_window.auto.IsWindowVisible',
                            return_value=True):
             self.assertTrue(window.show())
 
@@ -249,22 +249,22 @@ class NonUIAWindowApiTest(unittest.TestCase):
     def test_hide_returns_false_when_application_destroys_the_window(self):
         window = NonUIAWindow(101)
 
-        with mock.patch('uiautomation.non_uia_window.auto.CanManageNativeWindow',
+        with mock.patch('winuia.non_uia_window.auto.CanManageNativeWindow',
                         return_value=True), \
-                mock.patch('uiautomation.non_uia_window.auto.ShowWindow',
+                mock.patch('winuia.non_uia_window.auto.ShowWindow',
                            return_value=True), \
-                mock.patch('uiautomation.non_uia_window.auto.IsWindow',
+                mock.patch('winuia.non_uia_window.auto.IsWindow',
                            return_value=False):
             self.assertFalse(window.hide())
 
     def test_set_topmost_returns_false_when_application_destroys_the_window(self):
         window = NonUIAWindow(101)
 
-        with mock.patch('uiautomation.non_uia_window.auto.CanManageNativeWindow',
+        with mock.patch('winuia.non_uia_window.auto.CanManageNativeWindow',
                         return_value=True), \
-                mock.patch('uiautomation.non_uia_window.auto.SetWindowTopmost',
+                mock.patch('winuia.non_uia_window.auto.SetWindowTopmost',
                            return_value=True), \
-                mock.patch('uiautomation.non_uia_window.auto.IsWindow',
+                mock.patch('winuia.non_uia_window.auto.IsWindow',
                            return_value=False):
             self.assertFalse(window.set_topmost(False))
 
@@ -289,13 +289,13 @@ class NonUIAWindowApiTest(unittest.TestCase):
     def test_close_can_terminate_owning_process_tree_when_requested(self):
         window = NonUIAWindow(101)
 
-        with mock.patch('uiautomation.non_uia_window.auto.CanManageNativeWindow',
+        with mock.patch('winuia.non_uia_window.auto.CanManageNativeWindow',
                         return_value=True), \
-                mock.patch('uiautomation.non_uia_window.auto.PostMessage',
+                mock.patch('winuia.non_uia_window.auto.PostMessage',
                            return_value=True) as post, \
-                mock.patch('uiautomation.non_uia_window.auto.GetWindowProcessId',
+                mock.patch('winuia.non_uia_window.auto.GetWindowProcessId',
                            return_value=100), \
-                mock.patch('uiautomation.non_uia_window.auto.TerminateProcessTree',
+                mock.patch('winuia.non_uia_window.auto.TerminateProcessTree',
                            return_value=3, create=True) as terminate:
             try:
                 result = window.close(terminateProcess=True, killProcessTree=True)
@@ -309,9 +309,9 @@ class NonUIAWindowApiTest(unittest.TestCase):
     def test_relative_click_activates_window_and_uses_current_window_rect(self):
         window = NonUIAWindow(101)
 
-        with mock.patch('uiautomation.non_uia_window.auto.ActivateNativeWindow', return_value=True) as activate, \
-                mock.patch('uiautomation.non_uia_window.auto.GetWindowRect', return_value=FakeRect(100, 200, 500, 600)), \
-                mock.patch('uiautomation.non_uia_window.auto.Click') as click:
+        with mock.patch('winuia.non_uia_window.auto.ActivateNativeWindow', return_value=True) as activate, \
+                mock.patch('winuia.non_uia_window.auto.GetWindowRect', return_value=FakeRect(100, 200, 500, 600)), \
+                mock.patch('winuia.non_uia_window.auto.Click') as click:
             window.click(20, 30, waitTime=0)
 
         activate.assert_called_once_with(101, 0)
@@ -320,7 +320,7 @@ class NonUIAWindowApiTest(unittest.TestCase):
     def test_relative_click_rejects_points_outside_window(self):
         window = NonUIAWindow(101)
 
-        with mock.patch('uiautomation.non_uia_window.auto.GetWindowRect', return_value=FakeRect(100, 200, 500, 600)):
+        with mock.patch('winuia.non_uia_window.auto.GetWindowRect', return_value=FakeRect(100, 200, 500, 600)):
             with self.assertRaisesRegex(ValueError, 'outside'):
                 window.click(400, 0)
 
@@ -328,11 +328,11 @@ class NonUIAWindowApiTest(unittest.TestCase):
         window = NonUIAWindow(101)
         calls = []
 
-        with mock.patch('uiautomation.non_uia_window.auto.ActivateNativeWindow',
+        with mock.patch('winuia.non_uia_window.auto.ActivateNativeWindow',
                         side_effect=lambda hwnd, waitTime: calls.append(('activate', hwnd, waitTime)) or True), \
-                mock.patch('uiautomation.non_uia_window.auto.SendKeys',
+                mock.patch('winuia.non_uia_window.auto.SendKeys',
                            side_effect=lambda text, **kwargs: calls.append(('keys', text, kwargs))), \
-                mock.patch('uiautomation.non_uia_window.auto.Press_Hotkey',
+                mock.patch('winuia.non_uia_window.auto.Press_Hotkey',
                            side_effect=lambda *keys: calls.append(('hotkey', keys))):
             window.send_keys('hello', waitTime=0)
             window.press_hotkey('ctrl', 's', waitTime=0)
@@ -359,7 +359,7 @@ class NonUIAWindowApiTest(unittest.TestCase):
         window = NonUIAWindow(101)
         bitmap = FakeBitmap()
 
-        with mock.patch('uiautomation.non_uia_window.auto.CaptureWindowToBitmap',
+        with mock.patch('winuia.non_uia_window.auto.CaptureWindowToBitmap',
                         return_value=bitmap) as capture:
             self.assertIs(window.to_bitmap(), bitmap)
             self.assertTrue(window.screenshot('window.png'))
@@ -378,9 +378,9 @@ class NonUIAWindowApiTest(unittest.TestCase):
         window = NonUIAWindow(101)
         match = (140, 260, 20, 10, 0.97)
 
-        with mock.patch('uiautomation.non_uia_window.auto.GetWindowRect',
+        with mock.patch('winuia.non_uia_window.auto.GetWindowRect',
                         return_value=FakeRect(100, 200, 500, 600)), \
-                mock.patch('uiautomation.non_uia_window.auto.FindImageOnScreen',
+                mock.patch('winuia.non_uia_window.auto.FindImageOnScreen',
                            return_value=match) as find:
             result = window.find_image(
                 'save.png',
@@ -405,9 +405,9 @@ class NonUIAWindowApiTest(unittest.TestCase):
         window = NonUIAWindow(101)
         match = (140, 260, 20, 10, 0.97)
 
-        with mock.patch('uiautomation.non_uia_window.auto.GetWindowRect',
+        with mock.patch('winuia.non_uia_window.auto.GetWindowRect',
                         return_value=FakeRect(100, 200, 500, 600)), \
-                mock.patch('uiautomation.non_uia_window.auto.WaitImageAppear',
+                mock.patch('winuia.non_uia_window.auto.WaitImageAppear',
                            return_value=match) as wait:
             result = window.wait_image('save.png', timeout=3, interval=0.2)
 
@@ -488,10 +488,10 @@ class NonUIAWindowApiTest(unittest.TestCase):
         bitmap = FakeBitmap()
         expected = [{'text': 'OK', 'screen_center': (140, 260)}]
 
-        with mock.patch('uiautomation.non_uia_window.auto.GetWindowRect',
+        with mock.patch('winuia.non_uia_window.auto.GetWindowRect',
                         return_value=FakeRect(100, 200, 500, 600)), \
                 mock.patch.object(window, 'to_bitmap', return_value=bitmap), \
-                mock.patch('uiautomation.non_uia_window.auto.OCRBitmapTextPositions',
+                mock.patch('winuia.non_uia_window.auto.OCRBitmapTextPositions',
                            return_value=expected) as ocr:
             result = window.find_text('OK', minScore=0.8, ocr='shared-ocr')
 
@@ -549,14 +549,14 @@ class NonUIAWindowApiTest(unittest.TestCase):
         window = NonUIAWindow(101)
         control = object()
 
-        with mock.patch('uiautomation.non_uia_window.auto.ControlFromHandle',
+        with mock.patch('winuia.non_uia_window.auto.ControlFromHandle',
                         return_value=control) as convert:
             self.assertIs(window.to_uia_control(), control)
             self.assertIs(window.to_uia_control(), control)
 
         self.assertIs(window.window, control)
         convert.assert_called_once_with(101)
-        with mock.patch('uiautomation.non_uia_window.auto.ControlFromHandle',
+        with mock.patch('winuia.non_uia_window.auto.ControlFromHandle',
                         side_effect=RuntimeError('provider unavailable')):
             failedWindow = NonUIAWindow(102)
             self.assertIsNone(failedWindow.to_uia_control())
@@ -566,7 +566,7 @@ class NonUIAWindowApiTest(unittest.TestCase):
         window = NonUIAWindow(101)
         rect = FakeRect(100, 200, 500, 600)
 
-        with mock.patch('uiautomation.non_uia_window.auto.GetWindowRect', return_value=rect):
+        with mock.patch('winuia.non_uia_window.auto.GetWindowRect', return_value=rect):
             self.assertIs(window._update_rect(), rect)
 
         self.assertIs(window.rect, rect)

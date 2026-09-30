@@ -1,13 +1,13 @@
-# uiautomation_new - Refactored Python UIAutomation for Windows
+# winuia-auto - Refactored Python UIAutomation for Windows
 
-`uiautomation_new` is a refactored Windows UI Automation package based on the classic `uiautomation` API. It keeps the familiar import style and most legacy function names while adding a cleaner internal architecture, modern input helpers, safer clicking, tab-window utilities, visual matching helpers, and PyPI-ready packaging metadata.
+`winuia-auto` is a refactored Windows UI Automation package built on the classic Windows UI Automation API. It keeps the familiar import style and most legacy function names while adding a cleaner internal architecture, modern input helpers, safer clicking, tab-window utilities, visual matching helpers, and PyPI-ready packaging metadata.
 
 This package is designed for automating Windows desktop applications that expose Microsoft UIAutomation providers, including Win32, WinForms, WPF, Modern UI, Qt-based apps, browser windows, and Electron-based apps when accessibility support is enabled.
 
 ## Installation
 
 ```bash
-pip install uiautomation-new
+pip install winuia-auto
 ```
 
 The default installation includes `comtypes`, `pywin32`, `Pillow`, `numpy`,
@@ -17,7 +17,7 @@ installing feature extras. This project does not depend on `pyautogui`.
 Development tools remain optional:
 
 ```bash
-pip install "uiautomation-new[dev]"
+pip install "winuia-auto[dev]"
 ```
 
 ## Compatibility
@@ -25,7 +25,7 @@ pip install "uiautomation-new[dev]"
 The public compatibility layer is intentionally preserved:
 
 ```python
-import uiautomation as auto
+import winuia as auto
 
 window = auto.GetForegroundControl()
 button = window.ButtonControl(Name="OK")
@@ -38,16 +38,16 @@ Most old names such as `Click`, `SendKeys`, `ControlType`, `PatternId`, `Propert
 
 ### Modular Architecture
 
-The old project was centered around one very large `uiautomation.py` file. This refactor starts splitting responsibilities into focused modules:
+The old project was centered around one very large `winuia.py` file. This refactor starts splitting responsibilities into focused modules:
 
-- `uiautomation/enums.py`: UIAutomation and Win32 integer enums such as `ControlType`, `PatternId`, `PropertyId`, `Keys`, `MouseEventFlag`, and `KeyboardEventFlag`.
-- `uiautomation/structures.py`: `Rect` and ctypes input structures such as `INPUT`, `MOUSEINPUT`, `KEYBDINPUT`, and `HARDWAREINPUT`.
-- `uiautomation/inputs/core.py`: low-level `SendInput`, `MouseInput`, `KeyboardInput`, and virtual-key scan-code helpers.
-- `uiautomation/inputs/keyboard.py`: `pynput` hotkey helpers.
-- `uiautomation/win32_api.py`: pywin32-first, ctypes-fallback wrappers for selected Win32 APIs.
-- `uiautomation/client.py`: thread-safe singleton helpers and package DLL path handling.
+- `winuia/enums.py`: UIAutomation and Win32 integer enums such as `ControlType`, `PatternId`, `PropertyId`, `Keys`, `MouseEventFlag`, and `KeyboardEventFlag`.
+- `winuia/structures.py`: `Rect` and ctypes input structures such as `INPUT`, `MOUSEINPUT`, `KEYBDINPUT`, and `HARDWAREINPUT`.
+- `winuia/inputs/core.py`: low-level `SendInput`, `MouseInput`, `KeyboardInput`, and virtual-key scan-code helpers.
+- `winuia/inputs/keyboard.py`: `pynput` hotkey helpers.
+- `winuia/win32_api.py`: pywin32-first, ctypes-fallback wrappers for selected Win32 APIs.
+- `winuia/client.py`: thread-safe singleton helpers and package DLL path handling.
 
-The original `uiautomation.py` remains as a compatibility aggregation layer while larger areas such as controls, patterns, bitmap handling, and logging are migrated progressively.
+The original `winuia.py` remains as a compatibility aggregation layer while larger areas such as controls, patterns, bitmap handling, and logging are migrated progressively.
 
 ### Modernized Constants and Rect
 
@@ -69,7 +69,7 @@ mouse paths, randomized click timing, randomized typing intervals, and more
 natural wheel scrolling when explicitly requested.
 
 ```python
-import uiautomation as auto
+import winuia as auto
 
 # Move with a cubic Bezier path by default.
 auto.MoveTo(500, 300, humanLike=True, duration=0.8)
@@ -81,7 +81,7 @@ control.Click(humanLike=True, duration=0.8, jitter=4)
 # Type with variable intervals. duration controls how long the mouse takes to
 # reach the control before typing. errorRate is optional and defaults to 0.
 control.SendKeys(
-    "hello from uiautomation",
+    "hello from winuia",
     humanLike=True,
     duration=0.8,
     intervalRange=(0.05, 0.18),
@@ -120,7 +120,7 @@ bypassing access controls or verification challenges.
 New helpers improve high-DPI and multi-monitor coordinate behavior:
 
 ```python
-import uiautomation as auto
+import winuia as auto
 auto.SetDpiAwareness()
 rect = auto.GetVirtualScreenRect()
 inside = auto.IsPointInVirtualScreen(x, y)
@@ -155,7 +155,7 @@ auto.SafeClick(x, y, useInvoke=False, useLegacy=False, usePostMessage=False)
 Controls can be filtered by relative position:
 
 ```python
-import uiautomation as auto
+import winuia as auto
 window = auto.ControlFromHandle(handle) # handle为窗口句柄
 save = window.ButtonControl(Name="Save").RightOf(cancel_button)
 save = window.ButtonControl(Name="Save").right_of(cancel_button)
@@ -210,8 +210,8 @@ Typical use cases are places where event-driven waiting is cleaner than polling:
 
 ```python
 import time
-import uiautomation as auto
-from uiautomation import uiautomation as auto_core
+import winuia as auto
+from winuia import winuia as auto_core
 
 hub = auto.EventHub(auto_core._AutomationClient.instance().IUIAutomation)
 
@@ -273,6 +273,34 @@ Version 0.0.7 adds `Browser`, a high-level facade for a caller-provided Chromium
 window. It reuses the existing tab and URL helpers, locates localized address
 bars, and waits for a navigation change followed by stable UIA state.
 
+```python
+browser = auto.Chrome()
+browser.Navigate("https://example.com")
+browser.WaitPageLoad(timeout=30)
+
+def on_focus_changed(sender):
+    print("focused:", sender.Name)
+
+handler = auto.CreateFocusChangedEventHandler(on_focus_changed)
+auto.AddFocusChangedEventHandler(handler)
+try:
+    # Browser/UI Automation work...
+    pass
+finally:
+    auto.RemoveFocusChangedEventHandler(handler)
+```
+
+`WaitPageLoad()` waits for the URL/title/document UIA state to change and then
+remain stable for consecutive samples. It does not guarantee that every
+background network request has completed. For automatic cleanup, use the
+context-manager form:
+
+```python
+with browser.ListenFocusChanged(on_focus_changed):
+    # Focus events are delivered while this block is active.
+    pass
+```
+
 ### Safe Top-Level Window Enumeration
 
 Version 0.0.8 adds `GetTopLevelWindowHandles()` and `GetTopLevelControls()`.
@@ -284,6 +312,94 @@ individual UIA providers can still fail during `ControlFromHandle()`.
 ```python
 handles = auto.GetTopLevelWindowHandles()
 windows = auto.GetTopLevelControls()
+```
+
+Three more helpers print or return window inventories at different levels, which
+makes them convenient for exploring a desktop before writing the actual script:
+
+```python
+# 全量扫描所有窗口：Win32 原生元数据，不依赖 UIA provider。
+# 每项是一个 {'hwnd', 'title', 'className', 'processId', 'visible'} 字典。
+for info in auto.GetAllTopLevelWindowInfos():
+    print(info)
+
+# UIA 控件列表：走 GetRootControl().GetChildren()，所以已经过滤掉了不支持
+# UIA 协议的窗口和转换失败的窗口。它一边打印每个窗口的信息，一边返回列表。
+windows = auto.GetTopLevelWindowControls()
+
+# 只取隐藏的顶层窗口：Win32 枚举，只保留不可见但带标题的窗口。
+for ctrl in auto.GetHiddenTopLevelWindowControls():
+    print(ctrl.Name, ctrl.ClassName, ctrl.NativeWindowHandle)
+```
+
+`GetAllTopLevelWindowInfos(visibleOnly=True, includeOwned=True)` is the rawest
+view: it enumerates HWNDs with Win32 `EnumWindows` and returns dictionaries with
+`hwnd`, `title`, `className`, `processId`, and `visible`. Because it never asks a
+UI Automation provider for anything, it also lists windows that have no UIA
+support at all. Set `includeOwned=False` to drop owned windows such as popups and
+modal dialogs.
+
+`GetTopLevelWindowControls()` returns `Control` objects instead of dictionaries
+and is the API to reach for when you want only windows that actually support UIA.
+It walks `GetRootControl().GetChildren()`, so windows without a UIA provider and
+windows whose conversion raised are skipped, and it prints a summary of every
+window it keeps as it goes. `GetHiddenTopLevelWindowControls(search_title="",
+process_id=None)` is the opposite filter: it collects only *invisible* top-level
+windows that still have a title, skipping the usual system noise (`Default IME`,
+`MSCTFIME UI`), and optionally narrows the result by a fuzzy title match or a
+process id. Related: `GetTopLevelWindowControlByClassAndTitle()` returns the
+first window matching a class name and/or title with the same fast Win32
+enumeration.
+
+### Hidden Windows and Restoring Them
+
+Some applications (WeChat, QQ, and other tray-style apps) hide their main window
+instead of closing it. A hidden window is not reachable from the desktop UIA
+tree, so use the hidden-window list plus the native handle to restore it:
+
+```python
+import time
+
+import winuia as auto
+
+
+def restore_window():
+    # 恢复隐藏的微信窗口
+    # 获取隐藏窗口，只适用于有隐藏窗口的进程
+    win_list = auto.GetHiddenTopLevelWindowControls()
+    for i in win_list:
+        if i.ClassName == 'Qt51514QWindowIcon':
+            hwnd = i.NativeWindowHandle
+            window: auto.WindowControl = auto.ControlFromHandle(hwnd)
+            print(window.IsVisibleOnScreen())
+            window.Restore()
+            time.sleep(1)
+            wx_restore()
+            break
+```
+
+`GetHiddenTopLevelWindowControls()` returns `WindowControl` objects built with
+`ControlFromHandle()`, so `NativeWindowHandle`, `ClassName`, `Name`, `Restore()`,
+and `IsVisibleOnScreen()` all work on the results. Because a hidden window's UIA
+subtree is often stale or incomplete, a hidden window can also be restored by
+falling back to screen coordinates derived from its bounding rectangle:
+
+```python
+def wx_restore():
+    wx = auto.WindowControl(ClassName='Qt51514QWindowIcon')
+    print(wx)
+    # 1. 查找最小化按钮
+    rect = wx.BoundingRectangle
+    # 假设最小化按钮在右上角往左偏移 100 像素的位置
+    min_btn_x = rect.right - 100
+    min_btn_y = rect.top + 20  # 往下偏移 20 像素
+    print(f"预估最小化按钮位置: ({min_btn_x}, {min_btn_y})")
+
+    wx.SetFocus()
+    auto.MoveTo(min_btn_x, min_btn_y)
+    # wx.DoubleClick(x=rect.right, y=rect.top)
+    wx.Click(min_btn_x, min_btn_y)
+    wx.Restore()
 ```
 
 ### Non-UIA Windows
@@ -336,7 +452,7 @@ methods return `False` instead of reporting a successful state change.
 OCR is optional:
 
 ```powershell
-pip install "uiautomation-new[ocr]"
+pip install "winuia-auto[ocr]"
 ```
 
 ```python
@@ -354,7 +470,7 @@ if uia_window:
 ```
 
 ```python
-import uiautomation as auto
+import winuia as auto
 
 window = auto.WindowControl(
     ClassName="Chrome_WidgetWin_1",
@@ -516,7 +632,7 @@ auto.Press_Hotkey("shift", "f10")
 edit.Press_Hotkey("ctrl", "a")
 ```
 
-`pynput` is installed automatically with `uiautomation-new`.
+`pynput` is installed automatically with `winuia-auto`.
 All named `pynput` keys can be passed as lowercase strings, including
 `f1` through `f24`, `print_screen`, `caps_lock`, and media keys.
 
@@ -549,7 +665,7 @@ Module-level tree export helpers:
 The following example shows how the newer helpers can be used together in a browser-like window:
 
 ```python
-import uiautomation as auto
+import winuia as auto
 
 def get_browser_object(shop_name, class_name=None):
     # 获取对象
@@ -607,7 +723,7 @@ window = auto.WindowControl(ClassName='Chrome_WidgetWin_1', RegexName='.*Google 
 control = window.EditControl(RegexName='地址和搜索栏')
 control.Press_Hotkey("ctrl", "a")
 control.Press_Hotkey("backspace")
-control.SendKeys('https://pypi.org/project/uiautomation-new/')
+control.SendKeys('https://pypi.org/project/winuia-auto/')
 # control.Press_Hotkey("ctrl", "v")
 control.Press_Hotkey("enter")
 
@@ -632,7 +748,7 @@ You can also start from a native window handle, which is useful when a window is
 
 ```python
 import win32gui
-import uiautomation as auto
+import winuia as auto
 
 def find_windows_by_class_and_title(class_name=None, title_keyword=""):
     handles = []
@@ -728,7 +844,7 @@ UIAutomation controls. OpenCV and NumPy are installed automatically with the pac
 OCR helpers are useful for UIA-invisible text, self-drawn controls, web pages, Canvas, and image-like buttons. Install the OCR extra when needed:
 
 ```powershell
-pip install "uiautomation-new[ocr]"
+pip install "winuia-auto[ocr]"
 ```
 
 Create a reusable RapidOCR instance. `params` are initialization parameters for
@@ -835,338 +951,144 @@ def text_click():
 
 `OCRClickText()` screenshots the control through `Screenshot()` / `ToBitmap()`, runs RapidOCR, matches text, converts OCR image coordinates to screen coordinates, and clicks with `SafeClick()`. `center` is the OCR center inside the screenshot image; `screen_center` is `center` plus the screenshot's actual desktop offset, so it can be used for Windows screen clicks. `ocrArgs={...}` are passed to `RapidOCR(params=...)`, or create and reuse an OCR instance with `CreateRapidOCR(params=...)`. `predictArgs={...}` are passed to the RapidOCR recognition call, for example `use_cls`, `use_det`, `use_rec`, `text_score`, `box_thresh`, and `unclip_ratio`. OCR results are normalized to dictionaries with `text`, `score`, `box`, `center`, `screen_box`, and `screen_center`.
 
-## Publishing Notes
+### XPath Queries with `UIXPath`
 
-This distribution is Windows-focused and includes native DLL assets. Build and check before uploading:
-
-```bash
-python -m pip install -U build twine
-python -m build
-python -m twine check dist/*
-python -m twine upload dist/*
-```
-
-Do not upload old `*-any.whl` files if the package contains Windows DLLs. Use Windows platform wheels and the source distribution.
-
----
-
-# Original uiautomation module documentation
-
-:cn:[中文版介绍](https://github.com/yinkaisheng/Python-UIAutomation-for-Windows/blob/master/readme_cn.md)
-
-Do not use 3.7.6 and 3.8.1; comtypes doesn't work in these two versions. Install an earlier or the latest version.
-https://github.com/enthought/comtypes/issues/202
-
-
-This module is for [UIAutomation](https://docs.microsoft.com/en-us/windows/win32/winauto/ui-automation-specification) on Windows (Windows XP with SP3, Windows Vista, Windows 7, and Windows 8/8.1/10/11).
-It supports UIAutomation for applications that implemented UIAutomation Provider, such as MFC, Windows Form, WPF, Modern UI (Metro UI), Qt (partly), Firefox (**version<=56 or >=60**), Chrome, and Electron-based apps (require **--force-renderer-accessibility** command line parameter).
-
-I developed it in my spare time and for my personal use.
-
-uiautomation is shared under the Apache License 2.0.  
-This means that the code can be freely copied and distributed, and costs nothing to use.
-
-uiautomation1.x supports py2, py3 and doesn't depend on any third-party packages.
-
-uiautomation2.0+ only supports py3 and depends on comtypes and typing (Python3.5+ built-in).  
-uiautomation2.0+ is not backward compatible with earlier versions. See [API changes](https://github.com/yinkaisheng/Python-UIAutomation-for-Windows/blob/master/API%20changes.txt).
-
-You can install uiautomation with `pip install uiautomation`. After installation, an automation.py script that calls uiautomation will be in 'C:\PythonXX\Scripts\'.
-You can use this script to traverse UI controls.
-
-Run 'C:\PythonXX\Scripts\automation.py -h' for help.  
-Run demos\automation_calculator.py to see a simple demo.
-Run demos\human_like_input_demo.py to see `humanLike=True` input timing and movement.
-
-On Windows 8/8.1, to automate a Metro App, the app must be in the foreground. If a Metro App was switched to the background, uiautomation can't fetch its controls' information.
-
-By the way, you should run Python as **administrator**. Otherwise uiautomation may fail to enumerate controls or get controls' information on Windows 7 or higher.
-
-[Requirements:](https://docs.microsoft.com/en-us/windows/win32/api/uiautomationclient/nn-uiautomationclient-iuiautomation)
-
-Microsoft UIAutomation Minimum supported client:
-Windows 7, Windows Vista with SP2 and Platform Update for Windows Vista, Windows XP with SP3 and Platform Update for Windows Vista [desktop apps only]
-
-Microsoft UIAutomation Minimum supported server:
-Windows Server 2008 R2, Windows Server 2008 with SP2 and Platform Update for Windows Server 2008, Windows Server 2003 with SP2 and Platform Update for Windows Server 2008 [desktop apps only]
-
-C++ dll source code: [UIAutomationClient](https://github.com/yinkaisheng/UIAutomationClient)
-
----
-
-How to use uiautomation?
-Run '**automation.py -h**'
-![help](images/uiautomation-h.png)
-
-Understand the arguments of automation.py, and try the following examples:  
-**automation.py -t 0 -n**, print current active window's controls, show full name  
-**automation.py -r -d 1 -t 0**, print top-level windows through Win32 `EnumWindows`
-**automation.py -r -u -d 1 -t 0**, use the original UI Automation Desktop tree
-
-![top level windows](images/automation_toplevels.png)
-
-automation.py prints the properties of controls and the patterns they support. 
-You use controls and patterns to retrieve information about controls and interact with them.
-
-A control may support some patterns or conditionally support some patterns according to its control type.
-
-![patterns](images/control_pattern.png)
-
-Refer to [Control Pattern Mapping for UI Automation Clients](https://docs.microsoft.com/en-us/windows/win32/winauto/uiauto-controlpatternmapping) for the complete control pattern table.
-
-
-uiautomation searches controls from the control tree based on the controls' properties you supply.
-
-Suppose the control tree is  
-
-root(Name='Desktop', Depth=0)  
-　　window1(Depth=1)  
-　　　　control1-001(Depth=2)  
-　　　　control1-...(Depth=2)  
-　　　　...  
-　　　　control1-100(Depth=2)  
-　　window2(Name='window2', Depth=1)  
-　　　　control2-1(Depth=2)  
-　　　　　　control2-1-001(Depth=3)  
-　　　　　　control2-1-...(Depth=3)  
-　　　　　　...  
-　　　　　　control2-1-100(Depth=3)  
-　　　　control2-2(Depth=2)  
-　　　　control2-3(Depth=2)  
-　　　　control2-4(Name='2-4', Depth=2)  
-　　　　　　editcontrol(Name='myedit1', Depth=3)  
-　　　　　　**editcontrol(Name='myedit2', Depth=3)**  
-
-If you want to find the EditControl whose name is 'myedit2' and type 'hi',  
-you can write the following code:
+Version 0.1.5 adds `UIXPath`, an XPath-style query engine for the UI Automation
+tree. Simple XPaths (descendant paths with attribute predicates) are resolved by
+walking `Control` objects directly, which is fast; anything using axes, complex
+predicates, or structural `and`/`or` falls back to building an XML snapshot of
+the tree and evaluating it with `lxml`. The `lxml` fallback is needed for those
+complex queries, so install it with `pip install lxml` if it is not already
+available.
 
 ```python
-uiautomation.EditControl(searchDepth=3, Name='myedit2').SendKeys('hi')
+import winuia as auto
+from winuia import UIXPath
+
+window = auto.WindowControl(ClassName='Chrome_WidgetWin_1', RegexName='.*Google Chrome')
+xpath = UIXPath(window)
+
+# exists() is the cheapest way to test a condition.
+if xpath.exists("//Button[@AutomationId='signInSubmit']"):
+    xpath.find("//Button[@AutomationId='signInSubmit']").Click()
+
+# find_all() returns every match, in tree order.
+edits = xpath.find_all("//Edit[contains(@AutomationId, 'ap_')]")
+print([e.AutomationId for e in edits])
+
+# Attribute predicates match the UIA properties exposed as XML attributes, and a
+# single predicate can accept both English and localized names.
+continue_btn = xpath.find("//Button[@Name='Continue' or @Name='继续']")
 ```
 
-But this code runs slowly because there are more than 200 controls before myedit2 in the control tree.  
-uiautomation has to traverse more than 200 controls before finding myedit2 if searching from the root with a search depth of 3.  
-A better approach is:
+`UIXPath(root=None, max_depth=None, cache=True)` starts from `root`, or from
+`auto.GetRootControl()` when no root is given. `find()` / `find_first()` return
+the first matching `Control` or `None`; `find_all()` / `find_all_by_xpath()`
+return a list; `exists()` returns a bool; and `refresh()` discards the cached XML
+tree so the next complex query rebuilds it. `dump_xml()` and `save_xml()` export
+the current tree as XML for debugging, and `get_xpath(control, mode="short")`
+derives an XPath for an existing control. The same helpers are available as
+module-level functions in `winuia.uia_xpath`: `find_by_xpath()`,
+`find_all_by_xpath()`, `xpath_exists()`, and `dump_ui_xml()`.
+
+A full example that drives a Google sign-in flow entirely through XPath:
 
 ```python
-window2 = uiautomation.WindowControl(searchDepth=1, Name='window2') # search 2 times
-sub = window2.Control(searchDepth=1, Name='2-4')    # search 4 times
-edit = sub.EditControl(searchDepth=1, Name='myedit2')   # search 2 times
-edit.SendKeys('hi')
-```
+import time
 
-This code runs faster than the former approach.  
-You can also combine the four lines of code into one line.  
-
-```python
-uiautomation.WindowControl(searchDepth=1, Name='window2').Control(searchDepth=1, Name='2-4').EditControl(searchDepth=1, Name='myedit2').SendKeys('hi')
-```
-
-Now let's take notepad.exe as an example.  
-Launch notepad.exe and run automation.py -t 3, then switch to Notepad and wait for 5 seconds  
-
-automation.py will print the controls of Notepad and save them to @AutomationLog.txt:  
-
-ControlType: PaneControl    ClassName: #32769    Name: 桌面    Depth: 0    **(Desktop window, the root control)**  
-　　ControlType: WindowControl    ClassName: Notepad    Depth: 1    **(Top level window)**  
-　　　　ControlType: EditControl    ClassName: Edit    Depth: 2  
-　　　　　　ControlType: ScrollBarControl    ClassName:     Depth: 3  
-　　　　　　　　ControlType: ButtonControl    ClassName:     Depth: 4  
-　　　　　　　　ControlType: ButtonControl    ClassName:     Depth: 4  
-　　　　　　ControlType: ThumbControl    ClassName:     Depth: 3  
-　　　　ControlType: TitleBarControl    ClassName:     Depth: 2  
-　　　　　　ControlType: MenuBarControl    ClassName:     Depth: 3  
-　　　　　　　　ControlType: MenuItemControl    ClassName:     Depth: 4  
-　　　　　　ControlType: ButtonControl    ClassName:     Name: 最小化    Depth: 3    **(Minimize Button)**  
-　　　　　　ControlType: ButtonControl    ClassName:     Name: 最大化    Depth: 3    **(Maximize Button)**  
-　　　　　　ControlType: ButtonControl    ClassName:     Name: 关闭    Depth: 3    **(Close Button)**  
-...  
-
-Run the following code
-
-```python
-# -*- coding: utf-8 -*-
-# this script only works with Win32 notepad.exe
-# if your notepad.exe is the Windows Store version in Windows 11, you need to uninstall it.
-import subprocess
-import uiautomation as auto
-
-def test():
-    print(auto.GetRootControl())
-    subprocess.Popen('notepad.exe', shell=True)
-    # you should find the top level window first, then find children from the top level window
-    notepadWindow = auto.WindowControl(searchDepth=1, ClassName='Notepad')
-    if not notepadWindow.Exists(3, 1):
-        print('Can not find Notepad window')
-        exit(0)
-    print(notepadWindow)
-    notepadWindow.SetTopmost(True)
-    # find the first EditControl in notepadWindow
-    edit = notepadWindow.EditControl()
-    # usually you don't need to catch exceptions
-    # but if you encounter a COMError exception, put it in a try block
-    try:
-        # use value pattern to get or set value
-        edit.GetValuePattern().SetValue('Hello')  # or edit.GetPattern(auto.PatternId.ValuePattern)
-    except auto.comtypes.COMError as ex:
-        # maybe you aren't running Python as administrator
-        # or the control doesn't have an implementation for the pattern method (there is no workaround for this)
-        pass
-    edit.Click() # this step is optional, but some edits need it
-    edit.SendKeys('{Ctrl}{End}{Enter}World')
-    print('current text:', edit.GetValuePattern().Value)
-    notepadWindow.CaptureToImage('notepad.png')
-    notepadWindow.MenuBarControl(searchDepth=1).CaptureToImage('notepad_menubar.png')
-
-    # generate an animated gif
-    bitmap = notepadWindow.ToBitmap(x=0, y=0, width=160, height=160)
-    side = int(bitmap.Width * 1.42)
-    gifBmp = auto.Bitmap(side, side)
-    gifBmp.Clear(0xFFFF_FFFF) # set bitmap background color to white
-    gifBmp.Paste(x=(side-bitmap.Width)//2, y=(side-bitmap.Height)//2, bitmap=bitmap)
-    gifFrameCount = 20
-    bmps = [gifBmp.RotateWithSameSize(gifBmp.Width//2, gifBmp.Height//2, i*360/gifFrameCount) for i in range(0, gifFrameCount)]
-    auto.GIF.ToGifFile('notepad_part.gif', bitmaps=bmps, delays=[100]*gifFrameCount)
-
-    # find the first TitleBarControl in notepadWindow,
-    # then find the second ButtonControl in TitleBarControl, which is the Maximize button
-    maximizeButton = notepadWindow.TitleBarControl().ButtonControl(foundIndex=2)
-    maximizeButton.Click(waitTime=2)
-    maximizeButton.Click()
-    # find the first button in notepadWindow whose Name is '关闭' or 'Close', the close button
-    # the relative depth from Close button to Notepad window is 2
-    notepadWindow.ButtonControl(searchDepth=2, Compare=lambda c, d: c.Name in ['Close', '关闭']).Click()
-    # then notepad will pop up a window asking whether to save, press Alt+N to discard
-    notepadWindow.WindowControl(searchDepth=1).CaptureToImage('notepad_save.png')
-    auto.SendKeys('{Alt}n')
-
-if __name__ == '__main__':
-    test()
-```
-
-The above code automates notepad.exe and generates a GIF file.
-
-![Gif](images/notepad_part.gif)
-
-auto.GetRootControl() returns the root control (the Desktop window)  
-auto.WindowControl(searchDepth=1, ClassName='Notepad') creates a WindowControl, the parameters specify how to search the control  
-The following parameters can be used:  
-searchFromControl = None,   
-searchDepth = 0xFFFFFFFF,   
-searchInterval = SEARCH_INTERVAL,   
-foundIndex = 1  
-Name  
-SubName  
-RegexName  
-ClassName  
-AutomationId  
-ControlType  
-Depth  
-Compare  
-
-See Control.\_\_init\_\_ for the comments on the parameters.  
-See scripts in folder **demos** for more examples.  
-
-Control.Element returns the low level COM object [IUIAutomationElement](https://docs.microsoft.com/en-us/windows/win32/api/uiautomationclient/nn-uiautomationclient-iuiautomationelement),
-Almost all methods and properties of Control are implemented via IUIAutomationElement COM API and Win32 API.
-when calling a control's method or property that indirectly calls Control.Element and Control.Element is None, 
-uiautomation starts searching the control by the properties you supply.
-uiautomation will raise a LookupError exception if it can't find the control within uiautomation.TIME_OUT_SECOND (default 10 seconds).
-Control.Element will have a valid value if uiautomation finds the control successfully.
-You can use Control.Exists(maxSearchSeconds, searchIntervalSeconds) to check whether a control exists, this function doesn't raise any exceptions.
-Call Control.Refind or Control.Exists to make Control.Element invalid again and uiautomation will start a new search.  
-
-For example:  
-```python
-#!python3
-# -*- coding:utf-8 -*-
-# this script only works with Win32 notepad.exe
-# if your notepad.exe is the Windows Store version in Windows 11, you need to uninstall it.
-import subprocess
-import uiautomation as auto
-auto.uiautomation.SetGlobalSearchTimeout(15)  # set new timeout 15
+import winuia as auto
+from winuia import UIXPath
 
 
-def main():
-    subprocess.Popen('notepad.exe', shell=True)
-    window = auto.WindowControl(searchDepth=1, ClassName='Notepad')
-    # or use Compare for custom search
-    # window = auto.WindowControl(searchDepth=1, ClassName='Notepad', Compare=lambda control, depth: control.ProcessId==100)
-    edit = window.EditControl()
-    # when calling SendKeys, uiautomation starts searching the window and edit controls in 15 seconds
-    # because SendKeys indirectly calls Control.Element and Control.Element is None
-    # if the window and edit controls don't exist within 15 seconds, a LookupError exception will be raised
-    try:
-        edit.SendKeys('first notepad')
-    except LookupError as ex:
-        print("The first notepad doesn't exist in 15 seconds")
+def login_judge_xpath():
+    # 判断是否需要登录
+    window = auto.WindowControl(ClassName='Chrome_WidgetWin_1', RegexName='.*Google Chrome')
+    xpath = UIXPath(window)
+
+    text2 = xpath.find("//Text[contains(@Name, 'Sign in or crea') or contains(@Name, '登录')]")
+    time.sleep(5)
+    if not text2.Exists(1):
         return
-    # the second call to SendKeys doesn't trigger a search; the previous call makes sure that Control.Element is valid
-    edit.SendKeys('{Ctrl}a{Del}')
-    window.GetWindowPattern().Close()  # close the first Notepad, the window and edit controls become invalid even though their Elements have values
 
-    subprocess.Popen('notepad.exe')  # run second Notepad
-    window.Refind()  # need to re-find the window, trigger a new search
-    edit.Refind()  # need to re-find the edit, trigger a new search
-    edit.SendKeys('second notepad')
-    edit.SendKeys('{Ctrl}a{Del}')
-    window.GetWindowPattern().Close()  # close the second Notepad, window and edit become invalid again
+    # 输入邮箱
+    email = 'xxxxxx'
+    input_email = xpath.find("//Edit[@AutomationId='ap_email_login']")
 
-    subprocess.Popen('notepad.exe')  # run third Notepad
-    if window.Exists(3, 1): # trigger a new search
-        if edit.Exists(3):  # trigger a new search
-            edit.SendKeys('third notepad')  # edit.Exists makes sure that edit.Element has a valid value now
-            edit.SendKeys('{Ctrl}a{Del}')
-        window.GetWindowPattern().Close()
-    else:
-        print("The third notepad doesn't exist in 3 seconds")
+    input_email.Press_Hotkey('ctrl', 'a')
+    input_email.Press_Hotkey('backspace')
 
+    auto.SetClipboardText(email)
+    input_email.SetFocus()
+    input_email.Press_Hotkey('ctrl', 'v')
 
-if __name__ == '__main__':
-    main()
+    next_btn = xpath.find("//Button[@Name='Continue' or @Name='继续']")
+    next_btn.Click()
+
+    time.sleep(1.5)
+    # windows 安全中心
+    cancel_btn = xpath.find("//Button[@Name='Cancel' or @Name='取消']")
+    if cancel_btn.Exists(1):
+        cancel_btn.Click()
+        time.sleep(0.5)
+        next_btn.Click()
+
+    for i in range(10):
+        pwd_edit = xpath.find("//Edit[@AutomationId='ap_password']")
+        if pwd_edit.Exists(1):
+            break
+        time.sleep(1)
+
+    # 输入密码
+    password = 'xxxxxx'
+    pwd_edit = xpath.find("//Edit[@AutomationId='ap_password']")
+    pwd_edit.SetFocus()
+    auto.SetClipboardText(password)
+    pwd_edit.Press_Hotkey('ctrl', 'v')
+    # 点击登录
+    log_btn = xpath.find("//Button[@AutomationId='signInSubmit']")
+    log_btn.Click()
+
+    # 保存密码弹窗
+    for i in range(8):
+        no_use = window.ButtonControl(Name='不用了')
+        if no_use.Exists(1):
+            no_use.Click()
+            break
+        time.sleep(1)
 ```
----
 
-**If automation.py can't print the controls you see.
-Maybe the controls were built by DirectUI (or CustomControl), not Microsoft UI Frameworks.
-In order to support UIAutomation, a UI Framework must implement [UI Automation Provider](https://docs.microsoft.com/en-us/windows/win32/winauto/uiauto-providersoverview).**
+`find()` returns `None` when nothing matches, so either guard the result (`if control: ...`)
+or prefer `xpath.exists("//...")` when you only need to test for a condition.
+Predicates use the same property names as the `Control` API, so
+`@AutomationId`, `@Name`, and `@ClassName` can be mixed with `contains()` for
+partial matching, and a single predicate can accept several localized strings
+with `or`.
 
-A Microsoft UI Automation provider is a software object that exposes an element of an application's UI so that accessibility client applications can retrieve information about the element and invoke its functionality. In general, each control or other distinct element in a UI has a provider.
+### Element Inspector (`InspectElement`)
 
-Microsoft includes a provider for each of the standard controls that are supplied with Microsoft Win32, Windows Forms, and Windows Presentation Foundation (WPF). This means that the standard controls are automatically exposed to UI Automation clients; you do not need to implement any accessibility interfaces for the standard controls.
+Version 0.1.5 adds a built-in element inspector, which replaces the external
+Windows SDK `Inspect.exe` that older releases shipped in an `inspect/` folder.
 
-If your application includes any custom controls, you need to implement UI Automation providers for those controls to make them accessible to accessibility client applications. You also need to implement providers for any third-party controls that do not include a provider. You implement a provider by implementing UI Automation provider interfaces and control pattern interfaces.
+```python
+import winuia
 
----
+winuia.InspectElement()
+```
 
-Another UI tool, [Inspect.exe](https://docs.microsoft.com/en-us/windows/win32/winauto/inspect-objects), supplied by Microsoft can also be used to traverse the UI elements. It has a UI interface whereas my script shows UI elements in the terminal.
-However, I find that my script is more convenient in some cases.
+It opens a Tkinter window with the live UI Automation tree on the left and the
+selected element's details on the right:
 
-![Inspect](https://docs.microsoft.com/en-us/windows/desktop/WinAuto/images/inspect.png)
+- Hold `Ctrl` and hover the mouse over a control. After a short hover pause the
+  inspector captures the control under the cursor and loads the full UI tree of
+  its top-level window.
+- The left pane shows the UI tree and filters it live through the search box;
+  selecting a node selects the matching element.
+- The right pane lists properties such as `Name`, `AutomationId`, `ClassName`,
+  `ControlType`, and `BoundingRectangle`, and highlights the element on screen.
+- The XPath box generates an XPath for the selected element and runs
+  find / find-all queries live, with previous/next navigation between matches.
+  Right-click the tree or the property list to copy an XPath or a property value.
 
----
-
-Some screenshots:
-
-Batch rename PDF bookmarks
-![bookmark](images/rename_pdf_bookmark.gif)
-
-
-Microsoft Word        
-![Word](images/word.png)
-
-
-Wireshark 3.0 (Qt 5.12)
-![Wireshark](images/wireshark3.0.gif)
-
-
-GitHub Desktop (Electron App)
-![GitHubDesktop](images/github_desktop.png)
-
-
-Pretty-print directory
-![PrettyPrint](images/pretty_print_dir.png)
-
-
-Donate:
-![微信](images/yks-wx.png) ![支付宝](images/yks-zfb.png)
+The generated XPath values come from the same properties that `UIXPath` matches
+on, so the usual workflow is: inspect the element, copy its XPath, then reuse that
+XPath in the automation script.

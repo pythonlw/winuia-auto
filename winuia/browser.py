@@ -4,7 +4,8 @@ from dataclasses import dataclass
 import time
 from typing import Any, List, Optional, Tuple, Union
 
-from .uiautomation import (
+from .winuia import (
+    _AutomationClient,
     ControlType,
     GetClipboardText,
     GetProcesses,
@@ -12,6 +13,7 @@ from .uiautomation import (
     SetClipboardText,
     WindowControl,
 )
+from .events import EventHub
 
 
 @dataclass(frozen=True)
@@ -149,6 +151,61 @@ class Browser:
         self._address_bar_name = None
         self._address_bar_regex_name = None
         self.last_page_state = None
+        self._event_hub = None
+
+    def __getattr__(self, name: str):
+        """Delegate unknown attributes/methods to the underlying window control.
+
+        让 browser.SetTopmost / Minimize / Maximize / Restore / SetActive /
+        Show / Hide / MoveWindow / Close / Click 等直接可用。
+        """
+        try:
+            window = object.__getattribute__(self, 'window')
+        except AttributeError:
+            raise AttributeError(f"'{type(self).__name__}' object has no attribute '{name}'")
+        return getattr(window, name)
+
+    def SetTopmost(self, isTopmost: bool = True, *args, **kwargs):
+        return self.window.SetTopmost(isTopmost, *args, **kwargs)
+
+    def Minimize(self, *args, **kwargs):
+        return self.window.Minimize(*args, **kwargs)
+
+    def Maximize(self, *args, **kwargs):
+        return self.window.Maximize(*args, **kwargs)
+
+    def Restore(self, *args, **kwargs):
+        return self.window.Restore(*args, **kwargs)
+
+    def SetActive(self, *args, **kwargs):
+        return self.window.SetActive(*args, **kwargs)
+
+    def Show(self, *args, **kwargs):
+        return self.window.Show(*args, **kwargs)
+
+    def Hide(self, *args, **kwargs):
+        return self.window.Hide(*args, **kwargs)
+
+    def Close(self, *args, **kwargs):
+        return self.window.Close(*args, **kwargs)
+
+    def Click(self, *args, **kwargs):
+        return self.window.Click(*args, **kwargs)
+
+    def MoveToCenter(self, *args, **kwargs):
+        return self.window.MoveToCenter(*args, **kwargs)
+
+    def MoveWindow(self, *args, **kwargs):
+        return self.window.MoveWindow(*args, **kwargs)
+
+    def SetFocus(self, *args, **kwargs):
+        return self.window.SetFocus(*args, **kwargs)
+
+    def WheelUp(self, *args, **kwargs):
+        return self.window.WheelUp(*args, **kwargs)
+    
+    def WheelDown(self, *args, **kwargs):
+        return self.window.WheelDown(*args, **kwargs)
 
     def _address_bar_candidates(self) -> Tuple[str, ...]:
         if self._address_bar_name:
@@ -711,6 +768,19 @@ class Browser:
             False,
         )
 
+    def listen_focus_changed(self, callback: Any, auto_pump: bool = True):
+        """Return a context manager for focus changes while using this browser."""
+        if self._event_hub is None:
+            self._event_hub = EventHub(
+                _AutomationClient.instance().IUIAutomation,
+                autoPump=auto_pump,
+            )
+        return self._event_hub.listen_focus_changed(callback)
+
+    def wait_page_load(self, *args, **kwargs) -> bool:
+        """AHK-compatible alias that dynamically delegates to wait_for_page_load."""
+        return self.wait_for_page_load(*args, **kwargs)
+
     GetAddressBar = get_address_bar
     GetCurrentUrl = get_current_url
     GetTabs = get_tabs
@@ -724,6 +794,8 @@ class Browser:
     GetAllLinks = get_all_links
     GetAllText = get_all_text
     WaitForPageLoad = wait_for_page_load
+    WaitPageLoad = wait_page_load
+    ListenFocusChanged = listen_focus_changed
     Navigate = navigate
     ExecuteJavascript = execute_javascript
     Back = back

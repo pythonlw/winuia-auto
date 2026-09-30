@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""ctypes structures and lightweight data containers used by uiautomation."""
+"""ctypes structures and lightweight data containers used by winuia."""
 from __future__ import annotations
 
 import ctypes

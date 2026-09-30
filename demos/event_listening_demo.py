@@ -6,8 +6,8 @@ import time
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import uiautomation as auto
-from uiautomation import uiautomation as auto_core
+import winuia as auto
+from winuia import winuia as auto_core
 
 
 def main():

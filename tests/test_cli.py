@@ -1,20 +1,13 @@
-import importlib.util
-import os
 import sys
 import unittest
 from unittest import mock
 
-
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SCRIPT_PATH = os.path.join(ROOT, 'scripts', 'automation.py')
-SPEC = importlib.util.spec_from_file_location('automation_script', SCRIPT_PATH)
-automation_script = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(automation_script)
+from winuia import cli as automation_script
 
 
-class AutomationScriptTest(unittest.TestCase):
+class CommandLineTest(unittest.TestCase):
     def _run_main(self, args):
-        with mock.patch.object(sys, 'argv', ['automation.py'] + args), \
+        with mock.patch.object(sys, 'argv', ['winuia'] + args), \
                 mock.patch.object(automation_script.auto.Logger, 'Write'), \
                 mock.patch.object(automation_script.auto.Logger, 'Log'), \
                 mock.patch.object(automation_script.auto.Logger, 'ColorfullyLog'), \

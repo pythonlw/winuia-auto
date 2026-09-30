@@ -6,18 +6,22 @@ import threading
 import time
 from typing import Any, Callable, Dict, Optional
 
+from .winuia import _AutomationClient
+
 try:
     from comtypes import COMObject
     from comtypes.gen.UIAutomationClient import (
         IUIAutomationEventHandler,
         IUIAutomationFocusChangedEventHandler,
         IUIAutomationPropertyChangedEventHandler,
+        IUIAutomationStructureChangedEventHandler,
     )
 except Exception:
     COMObject = object
     IUIAutomationEventHandler = None
     IUIAutomationFocusChangedEventHandler = None
     IUIAutomationPropertyChangedEventHandler = None
+    IUIAutomationStructureChangedEventHandler = None
 
 
 @dataclass
@@ -26,6 +30,21 @@ class _EventRegistration:
     handler: Any
     remover: Callable[[Any], None]
 
+
+class _StructureChangedHandler(COMObject):
+    if IUIAutomationStructureChangedEventHandler is not None:
+        _com_interfaces_ = [IUIAutomationStructureChangedEventHandler]
+
+    def __init__(self, callback: Callable[[Any, int, Any], None]):
+        super().__init__()
+        self._callback = callback
+
+    def HandleStructureChangedEvent(self, sender, changeType, runtimeId):
+        try:
+            self._callback(sender, int(changeType), runtimeId)
+        except Exception:
+            pass
+            
 
 class _FocusChangedHandler(COMObject):
     if IUIAutomationFocusChangedEventHandler is not None:
@@ -70,6 +89,61 @@ class _PropertyChangedHandler(COMObject):
             self._callback(sender, int(propertyId), newValue)
         except Exception:
             pass
+
+
+_direct_focus_handlers: Dict[int, '_DirectFocusRegistration'] = {}
+_direct_focus_lock = threading.RLock()
+
+
+@dataclass
+class _DirectFocusRegistration:
+    automation: Any
+    handler: Any
+    hub: Optional['EventHub']
+
+
+def CreateFocusChangedEventHandler(callback: Callable[[Any], None]) -> Any:
+    """Create a reusable UI Automation focus-changed event handler."""
+    if not callable(callback):
+        raise TypeError('callback must be callable.')
+    return _FocusChangedHandler(callback)
+
+
+def AddFocusChangedEventHandler(handler: Any, automation: Any = None,
+                                autoPump: bool = True) -> Any:
+    """
+    Register a focus-changed handler and retain it until explicitly removed.
+
+    ``automation`` may be a custom IUIAutomation instance for testing or
+    advanced scenarios. When omitted, the process-wide UI Automation client is
+    used.
+    """
+    if handler is None or not hasattr(handler, 'HandleFocusChangedEvent'):
+        raise TypeError('handler must be created by CreateFocusChangedEventHandler.')
+    automation = automation or _AutomationClient.instance().IUIAutomation
+    hub = EventHub(automation, autoPump=autoPump) if autoPump else None
+    if hub is not None:
+        hub.start()
+    automation.AddFocusChangedEventHandler(None, handler)
+    with _direct_focus_lock:
+        _direct_focus_handlers[id(handler)] = _DirectFocusRegistration(
+            automation=automation,
+            handler=handler,
+            hub=hub,
+        )
+    return handler
+
+
+def RemoveFocusChangedEventHandler(handler: Any) -> bool:
+    """Unregister a handler previously added by AddFocusChangedEventHandler."""
+    with _direct_focus_lock:
+        registration = _direct_focus_handlers.pop(id(handler), None)
+    if registration is None:
+        return False
+    registration.automation.RemoveFocusChangedEventHandler(registration.handler)
+    if registration.hub is not None:
+        registration.hub.stop()
+    return True
 
 
 class EventHub:
@@ -165,6 +239,33 @@ class EventHub:
             'property',
             handler,
             lambda currentHandler: self._automation.RemovePropertyChangedEventHandler(element, currentHandler),
+        )
+        try:
+            yield token
+        finally:
+            self.remove(token)
+    
+    @contextmanager
+    def listen_structure_changed(self, callback: Callable[[Any, int, Any], None],
+                                 control: Any = None, scope: int = 7):
+        """
+        监听 UI 结构变化事件（节点新增 / 删除 / 重建）。
+        changeType 常见值：
+            0 = ChildAdded
+            1 = ChildRemoved
+            2 = ChildrenInvalidated
+            3 = ChildrenBulkAdded
+            4 = ChildrenBulkRemoved
+            5 = ChildrenReordered
+        """
+        self.start()
+        element = self._element_from_control(control)
+        handler = _StructureChangedHandler(callback)
+        self._automation.AddStructureChangedEventHandler(element, scope, None, handler)
+        token = self._remember(
+            'structure',
+            handler,
+            lambda currentHandler: self._automation.RemoveStructureChangedEventHandler(element, currentHandler),
         )
         try:
             yield token

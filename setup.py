@@ -10,7 +10,7 @@ except ImportError:
 
 ROOT = Path(__file__).resolve().parent
 README = ROOT / 'readme.md'
-VERSION_FILE = ROOT / 'uiautomation' / 'version.py'
+VERSION_FILE = ROOT / 'winuia' / 'version.py'
 
 
 def read_version() -> str:
@@ -21,9 +21,6 @@ def read_version() -> str:
 requires = [
     'comtypes>=1.2.1',
     'pywin32>=306; platform_system=="Windows"',
-    'Pillow>=10.0.0',
-    'numpy>=1.24.0',
-    'opencv-python>=4.8.0',
     'pynput>=1.7.6',
 ]
 
@@ -39,19 +36,21 @@ else:
 cmdclass = {'bdist_wheel': bdist_wheel} if bdist_wheel else {}
 
 setup(
-    name='uiautomation_new',
+    name='winuia-auto',
     version=read_version(),
     description='Python UIAutomation for Windows',
     license='Apache-2.0',
     author='lw',
     author_email='',
-    keywords='windows ui automation uiautomation inspect',
-    url='https://github.com/pythonlw/Python-UIAutomation-for-Windows',
+    keywords='windows ui automation winuia inspect',
+    url='https://github.com/pythonlw/winuia-auto',
     platforms='Windows Only',
     packages=find_packages(),
     include_package_data=False,
-    package_data={'uiautomation': ['py.typed', 'bin/*.dll']},
-    scripts=['scripts/automation.py'],
+    package_data={'winuia': ['py.typed', 'bin/*.dll']},
+    entry_points={
+        'console_scripts': ['winuia=winuia.cli:main'],
+    },
     long_description=README.read_text(encoding='utf-8') if README.exists() else 'Python UIAutomation for Windows.',
     long_description_content_type='text/markdown',
     python_requires='>=3.8',
@@ -72,9 +71,9 @@ setup(
     extras_require={
         # Retain the old extra names so existing install commands remain valid.
         # Their dependencies are now installed by default.
-        'visual': [],
+        'visual': ['Pillow>=10.0.0', 'numpy>=1.24.0',],
         'input-fallback': [],
-        'ocr': ['rapidocr>=3.9.0', 'rapidfuzz>=3.0.0', 'onnxruntime>=1.28.0'],
+        'ocr': ['rapidocr>=3.9.0', 'rapidfuzz>=3.0.0', 'onnxruntime>=1.28.0', 'opencv-python>=4.8.0',],
         'dev': ['build>=1.2.0', 'rapidfuzz>=3.0.0', 'twine>=5.0.0', 'wheel>=0.42.0'],
     },
     cmdclass=cmdclass,

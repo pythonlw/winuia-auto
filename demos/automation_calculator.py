@@ -7,15 +7,15 @@ import time
 import subprocess
 import multiprocessing as mp
 
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # not required after 'pip install uiautomation'
-import uiautomation as auto
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # not required after 'pip install winuia'
+import winuia as auto
 
-auto.uiautomation.DEBUG_EXIST_DISAPPEAR = True  # set it to False and try again, default is False
-auto.uiautomation.DEBUG_SEARCH_TIME = True  # set it to False and try again, default is False
-auto.uiautomation.TIME_OUT_SECOND = 7  # global time out
-print('timeout: {}, old {} is not effective'.format(auto.uiautomation.TIME_OUT_SECOND, auto.TIME_OUT_SECOND))
-auto.uiautomation.SetGlobalSearchTimeout(6)  # global time out
-print('timeout: {}, old {} is not effective'.format(auto.uiautomation.TIME_OUT_SECOND, auto.TIME_OUT_SECOND))
+auto.winuia.DEBUG_EXIST_DISAPPEAR = True  # set it to False and try again, default is False
+auto.winuia.DEBUG_SEARCH_TIME = True  # set it to False and try again, default is False
+auto.winuia.TIME_OUT_SECOND = 7  # global time out
+print('timeout: {}, old {} is not effective'.format(auto.winuia.TIME_OUT_SECOND, auto.TIME_OUT_SECOND))
+auto.winuia.SetGlobalSearchTimeout(6)  # global time out
+print('timeout: {}, old {} is not effective'.format(auto.winuia.TIME_OUT_SECOND, auto.TIME_OUT_SECOND))
 
 def GifProcess(stopEvent: mp.Event, calcHandle: int):
     calcWindow = auto.ControlFromHandle(calcHandle)

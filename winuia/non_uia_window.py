@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional, Pattern, Union
 
-from . import uiautomation as auto
+from . import winuia as auto
 
 
 _WM_CLOSE = 0x0010
@@ -58,7 +58,7 @@ class NonUIAWindow:
                    class_name: Optional[str] = None) -> Optional[int]:
         """按标题关键词和类名查找唯一的可见顶层窗口句柄。"""
         handles = []
-        for info in auto.GetTopLevelWindowInfos(visibleOnly=False):
+        for info in auto.GetAllTopLevelWindowInfos(visibleOnly=False):
             currentTitle = info['title']
             currentClass = info['className']
             if class_name is not None and not (
@@ -100,7 +100,7 @@ class NonUIAWindow:
 
         titlePattern = re.compile(regexTitle) if isinstance(regexTitle, str) else regexTitle
         windows = []
-        for info in auto.GetTopLevelWindowInfos(
+        for info in auto.GetAllTopLevelWindowInfos(
                 visibleOnly=visibleOnly, includeOwned=includeOwned):
             if visibleOnly and not info['visible']:
                 continue

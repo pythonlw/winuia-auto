@@ -1,4 +1,4 @@
 include LICENSE
 include readme.md
-recursive-include uiautomation *.py py.typed
-recursive-include uiautomation/bin *.dll
+recursive-include winuia *.py py.typed
+recursive-include winuia/bin *.dll

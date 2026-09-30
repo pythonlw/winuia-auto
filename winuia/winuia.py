@@ -1,15 +1,15 @@
 #!python3
 # -*- coding: utf-8 -*-
 """
-uiautomation for Python 3.
+winuia for Python 3.
 Author: yinkaisheng
 Source: https://github.com/yinkaisheng/Python-UIAutomation-for-Windows
 
 This module is for UIAutomation on Windows(Windows XP with SP3, Windows Vista and Windows 7/8/8.1/10).
 It supports UIAutomation for the applications which implmented IUIAutomation, such as MFC, Windows Form, WPF, Modern UI(Metro UI), Qt, Firefox and Chrome.
-Run 'automation.py -h' for help.
+Run 'winuia -h' for help.
 
-uiautomation is shared under the Apache Licene 2.0.
+winuia is shared under the Apache Licene 2.0.
 This means that the code can be freely copied and distributed, and costs nothing to use.
 """
 import os
@@ -108,7 +108,7 @@ class _AutomationClient(ThreadSafeSingletonMixin):
 {}
 Can not load UIAutomationCore.dll.
 1, You may need to install Windows Update KB971513 if your OS is Windows XP, see https://github.com/yinkaisheng/WindowsUpdateKB971513ForIUIAutomation
-2, You need to use an UIAutomationInitializerInThread object if use uiautomation in a thread, see demos/uiautomation_in_thread.py'''.format(ex), ConsoleColor.Yellow)
+2, You need to use an UIAutomationInitializerInThread object if use winuia in a thread, see demos/winuia_in_thread.py'''.format(ex), ConsoleColor.Yellow)
                     raise ex
 
 
@@ -1438,6 +1438,121 @@ def Click(x: int, y: int, waitTime: float = OPERATION_WAIT_TIME,
     time.sleep(waitTime)
 
 
+def SafeClick(x: Union['Control', int], y: Optional[int] = None,
+              waitTime: float = OPERATION_WAIT_TIME, fallbackToClick: bool = True,
+              useInvoke: bool = True, useLegacy: bool = True,
+              usePostMessage: bool = True, ancestorDepth: int = 3,
+              raiseException: bool = False,
+              humanLike: Optional[bool] = None,
+              curveFunc: Optional[Callable[[int, int, int, int, float], Tuple[float, float]]] = None,
+              duration: Optional[float] = None,
+              durationRange: Optional[Tuple[float, float]] = None,
+              **controlClickArgs) -> bool:
+    """
+    Safely click a screen point without moving the mouse when possible.
+
+    SafeClick(x, y) gets the control at the screen point, tries UIA InvokePattern
+    and LegacyIAccessible.DoDefaultAction silently on the hit control and a few
+    ancestors. If UIA patterns are unavailable, it tries a Win32 PostMessage
+    left-click to the native window at the point, then falls back to Click(x, y).
+
+    SafeClick(control, ...) is also accepted as a compatibility wrapper for
+    control.SafeClick(...).
+
+    Return bool, True if a silent action succeeds or is posted. Return False if
+    physical Click fallback is used or no action succeeds.
+
+    x: Control or int, a control to click safely or the screen x coordinate.
+    y: int, screen y coordinate when x is a coordinate.
+    waitTime: float.
+    fallbackToClick: bool, if True, use physical Click when silent attempts fail.
+    useInvoke: bool, if True, try UIA InvokePattern on the hit control and ancestors.
+    useLegacy: bool, if True, try LegacyIAccessible DoDefaultAction.
+    usePostMessage: bool, if True, try a Win32 PostMessage click before physical fallback.
+    ancestorDepth: int, number of parent controls to try after the hit control.
+    raiseException: bool, raise exceptions instead of returning False for invalid input or failed fallback.
+    humanLike: bool, if True, skip silent paths and use a human-like physical click.
+    curveFunc: callable, optional custom curve for human-like movement.
+    duration: float, optional exact seconds for the mouse to reach x, y.
+    durationRange: Tuple[float, float], optional random movement seconds.
+    controlClickArgs: keyword arguments passed to Control.SafeClick when x is a Control.
+    """
+    if isinstance(x, Control):
+        x.SafeClick(humanLike=humanLike, curveFunc=curveFunc,
+                    duration=duration, durationRange=durationRange, **controlClickArgs)
+        return True
+    if y is None:
+        if raiseException:
+            raise ValueError('SafeClick(x, y) requires both x and y coordinates.')
+        return False
+    x = int(x)
+    y = int(y)
+    if not IsPointInVirtualScreen(x, y):
+        if raiseException:
+            raise ValueError('SafeClick point ({}, {}) is outside the virtual screen.'.format(x, y))
+        return False
+
+    if _UseHumanLike(humanLike):
+        if fallbackToClick:
+            Click(x, y, waitTime, humanLike=True, curveFunc=curveFunc,
+                  duration=duration, durationRange=durationRange)
+            return False
+        if raiseException:
+            raise RuntimeError('SafeClick human-like physical click disabled at ({}, {}).'.format(x, y))
+        return False
+
+    hitControl = None
+    try:
+        hitControl = ControlFromPoint(x, y)
+    except Exception as ex:
+        if raiseException:
+            Logger.WriteLine('ControlFromPoint failed before SafeClick fallback: {}'.format(ex), ConsoleColor.Yellow)
+
+    currentControl = hitControl
+    for _ in range(max(1, ancestorDepth + 1)):
+        if not currentControl:
+            break
+        if useInvoke:
+            try:
+                pattern = currentControl.GetInvokePattern()
+                if pattern and pattern.Invoke(waitTime=waitTime):
+                    return True
+            except Exception as ex:
+                if raiseException:
+                    Logger.WriteLine('InvokePattern failed before SafeClick fallback: {}'.format(ex), ConsoleColor.Yellow)
+        if useLegacy:
+            try:
+                pattern = currentControl.GetLegacyIAccessiblePattern()
+                if pattern and pattern.DoDefaultAction(waitTime=waitTime):
+                    return True
+            except Exception as ex:
+                if raiseException:
+                    Logger.WriteLine('LegacyIAccessible DoDefaultAction failed before SafeClick fallback: {}'.format(ex), ConsoleColor.Yellow)
+        try:
+            currentControl = currentControl.GetParentControl()
+        except Exception:
+            break
+
+    if usePostMessage:
+        handle = 0
+        try:
+            handle = WindowFromPoint(int(x), int(y))
+            if not handle and hitControl:
+                handle = hitControl.NativeWindowHandle
+            if handle and _PostMouseClick(handle, x, y, waitTime):
+                return True
+        except Exception as ex:
+            if raiseException:
+                Logger.WriteLine('PostMessage click failed before SafeClick fallback: {}'.format(ex), ConsoleColor.Yellow)
+
+    if fallbackToClick:
+        Click(x, y, waitTime, humanLike=humanLike, curveFunc=curveFunc,
+              duration=duration, durationRange=durationRange)
+    elif raiseException:
+        raise RuntimeError('SafeClick failed at ({}, {}).'.format(x, y))
+    return False
+
+
 def MiddleClick(x: int, y: int, waitTime: float = OPERATION_WAIT_TIME,
                 humanLike: Optional[bool] = None,
                 curveFunc: Optional[Callable[[int, int, int, int, float], Tuple[float, float]]] = None,
@@ -1485,6 +1600,48 @@ def RightClick(x: int, y: int, waitTime: float = OPERATION_WAIT_TIME,
     else:
         SetCursorPos(x, y)
         _SendMouseButtonClick(MouseEventFlag.RightDown, MouseEventFlag.RightUp)
+    time.sleep(waitTime)
+
+
+def DoubleClick(x: int, y: int, waitTime: float = OPERATION_WAIT_TIME,
+                humanLike: Optional[bool] = None,
+                curveFunc: Optional[Callable[[int, int, int, int, float], Tuple[float, float]]] = None,
+                duration: Optional[float] = None,
+                durationRange: Optional[Tuple[float, float]] = None) -> None:
+    """
+    Simulate mouse double click at point x, y.
+    x: int, 屏幕绝对坐标 X。
+    y: int, 屏幕绝对坐标 Y。
+    waitTime: float, 双击完成后的等待时间（秒）。
+    humanLike: bool, 如果为 True，以拟人化移动和间隔时间执行双击。
+    curveFunc: callable, 自定义拟人化轨迹曲线函数。
+    duration: float, 鼠标移动到 x, y 的精确时间（秒）。
+    durationRange: Tuple[float, float], 鼠标移动时间的随机范围。
+    """
+    # 获取系统设置的鼠标双击最大时间间隔 (单位: 秒)
+    doubleClickInterval = _RandomInRange((0.08, GetDoubleClickTime() / 1000.0),
+                                         (0.08, 0.25)) if _UseHumanLike(
+        humanLike) else GetDoubleClickTime() * 1.0 / 2000
+
+    if _UseHumanLike(humanLike):
+        # 1. 拟人平滑移动到绝对坐标 (x, y)
+        MoveTo(x, y, waitTime=0, humanLike=True, curveFunc=curveFunc, duration=duration, durationRange=durationRange)
+        time.sleep(_RandomInRange(None, HUMAN_MOUSE_CLICK_DELAY_SECONDS))
+
+        # 2. 第一次按下与释放
+        _SendMouseButtonClick(MouseEventFlag.LeftDown, MouseEventFlag.LeftUp,
+                              _RandomInRange(None, HUMAN_MOUSE_HOLD_SECONDS))
+        time.sleep(doubleClickInterval)
+
+        # 3. 第二次按下与释放
+        _SendMouseButtonClick(MouseEventFlag.LeftDown, MouseEventFlag.LeftUp,
+                              _RandomInRange(None, HUMAN_MOUSE_HOLD_SECONDS))
+    else:
+        # 非拟人模式：瞬间移动光标并快速触发两次点击
+        SetCursorPos(x, y)
+        _SendMouseButtonClick(MouseEventFlag.LeftDown, MouseEventFlag.LeftUp)
+        time.sleep(doubleClickInterval)
+        _SendMouseButtonClick(MouseEventFlag.LeftDown, MouseEventFlag.LeftUp)
     time.sleep(waitTime)
 
 
@@ -1820,6 +1977,7 @@ def GetVirtualScreenSize() -> Tuple[int, int]:
 
 def GetVirtualScreenRect() -> Rect:
     """
+    获取整个虚拟桌面的矩形（包含所有显示器）
     Return the virtual desktop rectangle across all monitors.
     The left or top can be negative when a secondary monitor is placed there.
     """
@@ -1833,6 +1991,7 @@ def IsPointInVirtualScreen(x: int, y: int) -> bool:
 
 def GetMonitorsRect() -> List[Rect]:
     """
+    获取多显示器的坐标
     Get monitors' rect.
     Return List[Rect].
     """
@@ -4210,6 +4369,7 @@ def _OpenClipboard(value):
 
 def GetClipboardFormats() -> Dict[int, str]:
     '''
+    获取当前剪贴板支持的所有格式
     Get clipboard formats that system clipboard has currently.
     Return Dict[int, str].
     The key is a int value in class `ClipboardFormat` or othes values that apps registered by ctypes.windll.user32.RegisterClipboardFormatW
@@ -4234,6 +4394,10 @@ def GetClipboardFormats() -> Dict[int, str]:
 
 
 def GetClipboardText() -> str:
+    """
+    获取剪贴板纯文本
+    :return:
+    """
     with _ClipboardLock:
         if _OpenClipboard(0):
             if ctypes.windll.user32.IsClipboardFormatAvailable(ClipboardFormat.CF_UNICODETEXT):
@@ -4250,7 +4414,7 @@ def GetClipboardText() -> str:
 
 def SetClipboardText(text: str) -> bool:
     """
-    Return bool, True if succeed otherwise False.
+    设置剪贴板纯文本
     """
     ret = False
     with _ClipboardLock:
@@ -4273,7 +4437,7 @@ def SetClipboardText(text: str) -> bool:
 
 def GetClipboardHtml() -> str:
     """
-    Return str.
+    获取剪贴板 HTML 格式内容
     Note: the positions(StartHTML, EndHTML ...) are valid for utf-8 encoding html text,
         when the utf-8 encoding html text is decoded to Python unicode str,
         the positions may not correspond to the actual positions in the returned str.
@@ -4294,6 +4458,7 @@ def GetClipboardHtml() -> str:
 
 def SetClipboardHtml(htmlText: str) -> bool:
     """
+    设置剪贴板 HTML 格式
     htmlText: str, such as '<h1>Title</h1><h3>Hello</h3><p>hello world</p>'
     Return bool, True if succeed otherwise False.
     Refer: https://docs.microsoft.com/en-us/troubleshoot/cpp/add-html-code-clipboard
@@ -4328,6 +4493,10 @@ def SetClipboardHtml(htmlText: str) -> bool:
 
 
 def GetClipboardBitmap() -> Optional[Bitmap]:
+    """
+    获取剪贴板位图
+    :return:
+    """
     with _ClipboardLock:
         if _OpenClipboard(0):
             if ctypes.windll.user32.IsClipboardFormatAvailable(ClipboardFormat.CF_BITMAP):
@@ -4341,7 +4510,7 @@ def GetClipboardBitmap() -> Optional[Bitmap]:
 
 def SetClipboardBitmap(bitmap: Bitmap) -> bool:
     """
-    Return bool, True if succeed otherwise False.
+    设置剪贴板位图
     """
     ret = False
     with _ClipboardLock:
@@ -7856,41 +8025,51 @@ class Control():
               durationRange: Optional[Tuple[float, float]] = None,
               jitter: Optional[int] = None) -> None:
         """
-        x: int, if < 0, click self.BoundingRectangle.right + x, if not None, ignore ratioX.
-        y: int, if < 0, click self.BoundingRectangle.bottom + y, if not None, ignore ratioY.
-        ratioX: float.
-        ratioY: float.
-        simulateMove: bool, if True, first move cursor to control smoothly.
-        waitTime: float.
-        ensureVisible: bool, try enhanced visible-on-screen handling before clicking.
-        checkClickable: bool, check visibility and occlusion before clicking.
-        raiseException: bool, raise RuntimeError instead of only logging when checkClickable fails.
-        humanLike: bool, if True, use human-like movement and click timing.
-        curveFunc: callable, optional custom curve for human-like movement.
-        duration: float, optional exact seconds for the mouse to reach this control.
-        durationRange: Tuple[float, float], optional random movement seconds.
-        jitter: int, optional random offset in pixels for human-like target points.
+        x: int, 屏幕绝对坐标 X。如果为 None，则根据 ratioX 自动计算控件内部点击位置。
+        y: int, 屏幕绝对坐标 Y。如果为 None，则根据 ratioY 自动计算控件内部点击位置。
+        ratioX: float, 控件宽度的比例 (0.0~1.0)，默认 0.5 (水平中心)。
+        ratioY: float, 控件高度的比例 (0.0~1.0)，默认 0.5 (垂直中心)。
+        simulateMove: bool, 是否平滑移动鼠标到目标位置。
+        waitTime: float, 点击后的等待时间（秒）。
+        ensureVisible: bool, 点击前是否确保控件在屏幕上可见。
+        checkClickable: bool, 点击前是否检查控件的可点击性与遮挡状态。
+        raiseException: bool, 当 checkClickable 失败时是否抛出 RuntimeError 异常。
+        humanLike: bool, 是否开启拟人化鼠标移动与点击时延。
+        curveFunc: callable, 自定义拟人化轨迹曲线函数。
+        duration: float, 鼠标移动到目标位置的精确时间（秒）。
+        durationRange: Tuple[float, float], 鼠标移动时间的随机范围。
+        jitter: int, 拟人化点击时的随机像素抖动范围。
 
-        Click(), Click(ratioX=0.5, ratioY=0.5): click center.
-        Click(10, 10): click left+10, top+10.
-        Click(-10, -10): click right-10, bottom-10.
+        Click(), Click(ratioX=0.5, ratioY=0.5): 点击控件中心。
+        Click(x=100, y=200): 直接点击屏幕绝对坐标 (100, 200)。
         """
         if ensureVisible:
             self.EnsureVisible(waitTime=0.1)
         useHumanLike = _UseHumanLike(humanLike)
-        point = self.MoveCursorToInnerPos(x, y, ratioX, ratioY, simulateMove,
-                                          humanLike=humanLike, curveFunc=curveFunc,
-                                          duration=duration, durationRange=durationRange, jitter=jitter)
+
+        # 如果直接传入了 x 和 y，直接作为屏幕绝对坐标使用
+        if x is not None and y is not None:
+            point = (x, y)
+            if simulateMove:
+                MoveTo(x, y)
+        else:
+            point = self.MoveCursorToInnerPos(x, y, ratioX, ratioY, simulateMove,
+                                              humanLike=humanLike, curveFunc=curveFunc,
+                                              duration=duration, durationRange=durationRange, jitter=jitter)
+
         if point:
             if checkClickable and not self.IsClickable(point[0], point[1], ratioX, ratioY, ensureVisible=False):
-                message = "Control is not clickable at ({}, {}). SearchProperties: {}".format(point[0], point[1], self.GetSearchPropertiesStr())
+                message = "Control is not clickable at ({}, {}). SearchProperties: {}".format(point[0], point[1],
+                                                                                              self.GetSearchPropertiesStr())
                 Logger.WriteLine(message, ConsoleColor.Yellow)
                 if raiseException:
                     raise RuntimeError(message)
                 return
+
             if useHumanLike and simulateMove:
                 time.sleep(_RandomInRange(None, HUMAN_MOUSE_CLICK_DELAY_SECONDS))
-                _SendMouseButtonClick(MouseEventFlag.LeftDown, MouseEventFlag.LeftUp, _RandomInRange(None, HUMAN_MOUSE_HOLD_SECONDS))
+                _SendMouseButtonClick(MouseEventFlag.LeftDown, MouseEventFlag.LeftUp,
+                                      _RandomInRange(None, HUMAN_MOUSE_HOLD_SECONDS))
                 time.sleep(waitTime)
             else:
                 Click(point[0], point[1], waitTime)
@@ -7902,21 +8081,19 @@ class Control():
                   curveFunc: Optional[Callable[[int, int, int, int, float], Tuple[float, float]]] = None,
                   duration: Optional[float] = None,
                   durationRange: Optional[Tuple[float, float]] = None,
-                  jitter: Optional[int] = None) -> None:
+                  jitter: Optional[int] = None,
+                  checkClickable: bool = False
+                  ) -> None:
         """
-        Click safely.
+        安全点击控件。
 
-        When no explicit click position is passed, SafeClick first tries InvokePattern.
-        UIA Invoke is more reliable for buttons that are covered by another visual layer
-        or whose clickable point is not the visual center. If InvokePattern is unavailable
-        or fails, it falls back to a physical mouse click with ScrollIntoView and
-        clickable/occlusion checks enabled.
+        未显式传入坐标时，优先尝试使用 UIA InvokePattern 模式发起点击；
+        如果 InvokePattern 不可用或失败，则降级为物理鼠标点击。
 
-        preferInvoke: bool, try InvokePattern before physical mouse click when no
-        explicit click position is passed.
-        humanLike: bool, if True, skip silent invoke and use physical mouse click.
-        duration: float, optional exact seconds for the mouse to reach this control.
-        durationRange: Tuple[float, float], optional random movement seconds.
+        x: int, 屏幕绝对坐标 X。如果传入，将绕过 Invoke 模式直接物理点击。
+        y: int, 屏幕绝对坐标 Y。如果传入，将绕过 Invoke 模式直接物理点击。
+        preferInvoke: bool, 未传入显式坐标时，是否优先尝试 InvokePattern。
+        humanLike: bool, 如果为 True，跳过后台 Invoke，强制使用物理鼠标拟人点击。
         """
         useHumanLike = _UseHumanLike(humanLike)
         if preferInvoke and not useHumanLike and x is None and y is None and ratioX == 0.5 and ratioY == 0.5:
@@ -7926,10 +8103,11 @@ class Control():
                     return
             except Exception as ex:
                 if raiseException:
-                    Logger.WriteLine("InvokePattern failed before SafeClick fallback: {}".format(ex), ConsoleColor.Yellow)
+                    Logger.WriteLine("InvokePattern failed before SafeClick fallback: {}".format(ex),
+                                     ConsoleColor.Yellow)
 
         self.Click(x, y, ratioX, ratioY, simulateMove, waitTime, ensureVisible=True,
-                   checkClickable=True, raiseException=raiseException,
+                   checkClickable=checkClickable, raiseException=raiseException,
                    humanLike=humanLike, curveFunc=curveFunc,
                    duration=duration, durationRange=durationRange, jitter=jitter)
 
@@ -7941,25 +8119,32 @@ class Control():
                     durationRange: Optional[Tuple[float, float]] = None,
                     jitter: Optional[int] = None) -> None:
         """
-        x: int, if < 0, middle click self.BoundingRectangle.right + x, if not None, ignore ratioX.
-        y: int, if < 0, middle click self.BoundingRectangle.bottom + y, if not None, ignore ratioY.
-        ratioX: float.
-        ratioY: float.
-        simulateMove: bool, if True, first move cursor to control smoothly.
-        waitTime: float.
+        x: int, 屏幕绝对坐标 X。如果为 None，则根据 ratioX 自动计算控件内部点击位置。
+        y: int, 屏幕绝对坐标 Y。如果为 None，则根据 ratioY 自动计算控件内部点击位置。
+        ratioX: float, 控件宽度的比例 (0.0~1.0)，默认 0.5。
+        ratioY: float, 控件高度的比例 (0.0~1.0)，默认 0.5。
+        simulateMove: bool, 是否平滑移动鼠标到目标位置。
+        waitTime: float, 点击后的等待时间（秒）。
 
-        MiddleClick(), MiddleClick(ratioX=0.5, ratioY=0.5): middle click center.
-        MiddleClick(10, 10): middle click left+10, top+10.
-        MiddleClick(-10, -10): middle click right-10, bottom-10.
+        MiddleClick(): 中键点击控件中心。
+        MiddleClick(x=100, y=200): 中键点击屏幕绝对坐标 (100, 200)。
         """
         useHumanLike = _UseHumanLike(humanLike)
-        point = self.MoveCursorToInnerPos(x, y, ratioX, ratioY, simulateMove,
-                                          humanLike=humanLike, curveFunc=curveFunc,
-                                          duration=duration, durationRange=durationRange, jitter=jitter)
+
+        if x is not None and y is not None:
+            point = (x, y)
+            if simulateMove:
+                MoveTo(x, y)
+        else:
+            point = self.MoveCursorToInnerPos(x, y, ratioX, ratioY, simulateMove,
+                                              humanLike=humanLike, curveFunc=curveFunc,
+                                              duration=duration, durationRange=durationRange, jitter=jitter)
+
         if point:
             if useHumanLike and simulateMove:
                 time.sleep(_RandomInRange(None, HUMAN_MOUSE_CLICK_DELAY_SECONDS))
-                _SendMouseButtonClick(MouseEventFlag.MiddleDown, MouseEventFlag.MiddleUp, _RandomInRange(None, HUMAN_MOUSE_HOLD_SECONDS))
+                _SendMouseButtonClick(MouseEventFlag.MiddleDown, MouseEventFlag.MiddleUp,
+                                      _RandomInRange(None, HUMAN_MOUSE_HOLD_SECONDS))
                 time.sleep(waitTime)
             else:
                 MiddleClick(point[0], point[1], waitTime)
@@ -7972,25 +8157,32 @@ class Control():
                    durationRange: Optional[Tuple[float, float]] = None,
                    jitter: Optional[int] = None) -> None:
         """
-        x: int, if < 0, right click self.BoundingRectangle.right + x, if not None, ignore ratioX.
-        y: int, if < 0, right click self.BoundingRectangle.bottom + y, if not None, ignore ratioY.
-        ratioX: float.
-        ratioY: float.
-        simulateMove: bool, if True, first move cursor to control smoothly.
-        waitTime: float.
+        x: int, 屏幕绝对坐标 X。如果为 None，则根据 ratioX 自动计算控件内部点击位置。
+        y: int, 屏幕绝对坐标 Y。如果为 None，则根据 ratioY 自动计算控件内部点击位置。
+        ratioX: float, 控件宽度的比例 (0.0~1.0)，默认 0.5。
+        ratioY: float, 控件高度的比例 (0.0~1.0)，默认 0.5。
+        simulateMove: bool, 是否平滑移动鼠标到目标位置。
+        waitTime: float, 点击后的等待时间（秒）。
 
-        RightClick(), RightClick(ratioX=0.5, ratioY=0.5): right click center.
-        RightClick(10, 10): right click left+10, top+10.
-        RightClick(-10, -10): right click right-10, bottom-10.
+        RightClick(): 右键点击控件中心。
+        RightClick(x=100, y=200): 右键点击屏幕绝对坐标 (100, 200)。
         """
         useHumanLike = _UseHumanLike(humanLike)
-        point = self.MoveCursorToInnerPos(x, y, ratioX, ratioY, simulateMove,
-                                          humanLike=humanLike, curveFunc=curveFunc,
-                                          duration=duration, durationRange=durationRange, jitter=jitter)
+
+        if x is not None and y is not None:
+            point = (x, y)
+            if simulateMove:
+                MoveTo(x, y)
+        else:
+            point = self.MoveCursorToInnerPos(x, y, ratioX, ratioY, simulateMove,
+                                              humanLike=humanLike, curveFunc=curveFunc,
+                                              duration=duration, durationRange=durationRange, jitter=jitter)
+
         if point:
             if useHumanLike and simulateMove:
                 time.sleep(_RandomInRange(None, HUMAN_MOUSE_CLICK_DELAY_SECONDS))
-                _SendMouseButtonClick(MouseEventFlag.RightDown, MouseEventFlag.RightUp, _RandomInRange(None, HUMAN_MOUSE_HOLD_SECONDS))
+                _SendMouseButtonClick(MouseEventFlag.RightDown, MouseEventFlag.RightUp,
+                                      _RandomInRange(None, HUMAN_MOUSE_HOLD_SECONDS))
                 time.sleep(waitTime)
             else:
                 RightClick(point[0], point[1], waitTime)
@@ -8003,33 +8195,42 @@ class Control():
                     durationRange: Optional[Tuple[float, float]] = None,
                     jitter: Optional[int] = None) -> None:
         """
-        x: int, if < 0, right click self.BoundingRectangle.right + x, if not None, ignore ratioX.
-        y: int, if < 0, right click self.BoundingRectangle.bottom + y, if not None, ignore ratioY.
-        ratioX: float.
-        ratioY: float.
-        simulateMove: bool, if True, first move cursor to control smoothly.
-        waitTime: float.
+        x: int, 屏幕绝对坐标 X。如果为 None，则根据 ratioX 自动计算控件内部点击位置。
+        y: int, 屏幕绝对坐标 Y。如果为 None，则根据 ratioY 自动计算控件内部点击位置。
+        ratioX: float, 控件宽度的比例 (0.0~1.0)，默认 0.5。
+        ratioY: float, 控件高度的比例 (0.0~1.0)，默认 0.5。
+        simulateMove: bool, 是否平滑移动鼠标到目标位置。
+        waitTime: float, 双击完成后的等待时间（秒）。
 
-        DoubleClick(), DoubleClick(ratioX=0.5, ratioY=0.5): double click center.
-        DoubleClick(10, 10): double click left+10, top+10.
-        DoubleClick(-10, -10): double click right-10, bottom-10.
+        DoubleClick(): 双击控件中心。
+        DoubleClick(x=100, y=200): 双击屏幕绝对坐标 (100, 200)。
         """
         useHumanLike = _UseHumanLike(humanLike)
-        point = self.MoveCursorToInnerPos(x, y, ratioX, ratioY, simulateMove,
-                                          humanLike=humanLike, curveFunc=curveFunc,
-                                          duration=duration, durationRange=durationRange, jitter=jitter)
+
+        if x is not None and y is not None:
+            point = (x, y)
+            if simulateMove:
+                MoveTo(x, y)
+        else:
+            point = self.MoveCursorToInnerPos(x, y, ratioX, ratioY, simulateMove,
+                                              humanLike=humanLike, curveFunc=curveFunc,
+                                              duration=duration, durationRange=durationRange, jitter=jitter)
+
         if point:
-            x, y = point
-            doubleClickInterval = _RandomInRange((0.08, GetDoubleClickTime() / 1000.0), (0.08, 0.25)) if useHumanLike else GetDoubleClickTime() * 1.0 / 2000
+            px, py = point
+            doubleClickInterval = _RandomInRange((0.08, GetDoubleClickTime() / 1000.0),
+                                                 (0.08, 0.25)) if useHumanLike else GetDoubleClickTime() * 1.0 / 2000
             if useHumanLike and simulateMove:
                 time.sleep(_RandomInRange(None, HUMAN_MOUSE_CLICK_DELAY_SECONDS))
-                _SendMouseButtonClick(MouseEventFlag.LeftDown, MouseEventFlag.LeftUp, _RandomInRange(None, HUMAN_MOUSE_HOLD_SECONDS))
+                _SendMouseButtonClick(MouseEventFlag.LeftDown, MouseEventFlag.LeftUp,
+                                      _RandomInRange(None, HUMAN_MOUSE_HOLD_SECONDS))
                 time.sleep(doubleClickInterval)
-                _SendMouseButtonClick(MouseEventFlag.LeftDown, MouseEventFlag.LeftUp, _RandomInRange(None, HUMAN_MOUSE_HOLD_SECONDS))
+                _SendMouseButtonClick(MouseEventFlag.LeftDown, MouseEventFlag.LeftUp,
+                                      _RandomInRange(None, HUMAN_MOUSE_HOLD_SECONDS))
                 time.sleep(waitTime)
             else:
-                Click(x, y, doubleClickInterval)
-                Click(x, y, waitTime)
+                Click(px, py, doubleClickInterval)
+                Click(px, py, waitTime)
 
     def DragDrop(self, x1: int, y1: int, x2: int, y2: int, moveSpeed: float = 1,
                  waitTime: float = OPERATION_WAIT_TIME,
@@ -8172,6 +8373,47 @@ class Control():
         Return bool, True if succeed otherwise False and None if the handle could not be gotten.
         """
         return self.ShowWindow(SW.Hide, waitTime)
+
+    
+    def Close(self, terminateProcess: bool = False,
+              killProcessTree: bool = False,
+              waitTime: float = OPERATION_WAIT_TIME) -> bool:
+        """
+        优先走原生 WM_CLOSE（与 NonUIAWindow 一致）；
+        无有效 HWND 时回退到 WindowPattern.Close。
+        """
+        handle = self.NativeWindowHandle
+        if handle and IsWindow(handle):
+            canManage = CanManageNativeWindow(handle)
+            if canManage is False:
+                raise PermissionError(
+                    'Target window runs with higher integrity. '
+                    'Run this Python process as administrator.'
+                )
+
+            processId = 0
+            if terminateProcess:
+                try:
+                    processId = self.ProcessId
+                except Exception:
+                    processId = GetWindowProcessId(handle) if 'GetWindowProcessId' in globals() else 0
+
+            closeRequested = bool(PostMessage(handle, 0x0010, 0, 0))
+            time.sleep(waitTime)
+
+            if not terminateProcess:
+                return closeRequested
+            if not processId:
+                return False
+            if killProcessTree:
+                return TerminateProcessTree(processId) > 0
+            return bool(TerminateProcess(processId))
+
+        # 回退：UIA WindowPattern
+        pattern = self.GetWindowPattern()
+        if pattern:
+            return pattern.Close(waitTime)
+        return False
 
     def MoveWindow(self, x: int, y: int, width: int, height: int, repaint: bool = True) -> bool:
         """
@@ -11251,8 +11493,8 @@ def UninitializeUIAutomationInCurrentThread() -> None:
 def SetGlobalSearchTimeout(seconds: float) -> None:
     """
     seconds: float.
-    To make this available, you need explicitly import uiautomation:
-        from uiautomation import uiautomation as auto
+    To make this available, you need explicitly import winuia:
+        from winuia import winuia as auto
         auto.SetGlobalSearchTimeout(10)
     """
     global TIME_OUT_SECOND
@@ -11413,7 +11655,7 @@ def GetTopLevelWindowHandles(visibleOnly: bool = True,
     return handles
 
 
-def GetTopLevelWindowInfos(visibleOnly: bool = True,
+def GetAllTopLevelWindowInfos(visibleOnly: bool = True,
                            includeOwned: bool = True) -> List[Dict[str, Any]]:
     """
     Return native metadata for desktop top-level windows enumerated with Win32.
@@ -11452,6 +11694,134 @@ def GetTopLevelControls(visibleOnly: bool = True, includeOwned: bool = True,
         if control is not None:
             controls.append(control)
     return controls
+
+
+user32 = ctypes.windll.user32
+WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.wintypes.BOOL, ctypes.wintypes.HWND, ctypes.wintypes.LPARAM)
+
+
+def GetHiddenTopLevelWindowControls(search_title="", process_id=None):
+    """
+    极速获取所有隐藏的顶层窗口 Control 对象 (封装给 winuia-auto 使用)
+
+    :param search_title: 按照窗口标题模糊匹配 (可选)
+    :param process_id: 仅获取指定 PID 的隐藏窗口 (可选)
+    :return: 包含 winuia.WindowControl 对象的列表
+    """
+    hidden_hwnds = []
+
+    def enum_windows_proc(hwnd, lparam):
+        # 1. 过滤：只保留“不可见”的窗口
+        if not user32.IsWindowVisible(hwnd):
+            # 如果指定了 PID，进行 PID 校验
+            if process_id is not None:
+                pid = ctypes.wintypes.DWORD()
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                if pid.value != process_id:
+                    return True
+
+            # 校验窗口是否有标题（排除掉系统无意义的纯后台 0 字节 HWND）
+            length = user32.GetWindowTextLengthW(hwnd)
+            if length > 0:
+                title_buffer = ctypes.create_unicode_buffer(length + 1)
+                user32.GetWindowTextW(hwnd, title_buffer, length + 1)
+                title = title_buffer.value
+                if title in ['Default IME', 'MSCTFIME UI']:
+                    return True
+                # 如果传入了 title 参数，做模糊匹配
+                if not search_title or search_title.lower() in title.lower():
+                    hidden_hwnds.append((hwnd, title))
+
+        return True  # 继续枚举下一个窗口
+
+    # 执行底层 EnumWindows 枚举
+    user32.EnumWindows(WNDENUMPROC(enum_windows_proc), 0)
+
+    # 2. 将拿到隐藏 HWND 批量封装成 winuia 的 WindowControl 对象
+    hidden_controls = []
+    for hwnd, title in hidden_hwnds:
+        try:
+            # 利用 ControlFromHandle 实现从 HWND 到 winuia 对象的零开销无缝转换
+            ctrl = ControlFromHandle(hwnd)
+            if ctrl:
+                hidden_controls.append(ctrl)
+        except Exception:
+            continue
+    return hidden_controls
+
+
+def GetTopLevelWindowControlByClassAndTitle(search_title="", class_name=None, process_id=None):
+    """
+    根据 ClassName 和 Title 快速匹配并连接窗口对象 (基于 Win32 API 原生枚举，性能高于全树搜索)
+
+    :param search_title: 窗口标题关键字 (模糊匹配，不区分大小写)
+    :param class_name: 窗口类名 (精确匹配，不传则不限制)
+    :param process_id: 指定进程 PID (可选)
+    :return: 匹配到的第一个 WindowControl 对象，未找到则返回 None
+    """
+    matched_hwnd = None
+
+    def enum_window_callback(hwnd, _):
+        nonlocal matched_hwnd
+
+        # 如果指定了 PID，进行 PID 校验
+        if process_id is not None:
+            pid = ctypes.wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value != process_id:
+                return True
+
+        # 校验 ClassName
+        if class_name:
+            class_buffer = ctypes.create_unicode_buffer(256)
+            user32.GetClassNameW(hwnd, class_buffer, 256)
+            if class_buffer.value != class_name:
+                return True
+
+        # 校验 Title
+        if search_title:
+            length = user32.GetWindowTextLengthW(hwnd)
+            if length == 0:
+                return True
+            title_buffer = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(hwnd, title_buffer, length + 1)
+            if search_title.lower() not in title_buffer.value.lower():
+                return True
+
+        matched_hwnd = hwnd
+        return False  # 找到第一个匹配项，直接终止枚举
+
+    cb_enum = WNDENUMPROC(enum_window_callback)
+    user32.EnumWindows(cb_enum, 0)
+
+    if matched_hwnd:
+        try:
+            return ControlFromHandle(matched_hwnd)
+        except Exception:
+            return None
+    return None
+
+
+def GetTopLevelWindowControls():
+    # 1. 获取桌面根控件（即所有顶级窗口的父控件）
+    root = GetRootControl()
+    # 2. 获取所有顶级窗口（直接子控件）
+    top_windows = root.GetChildren()
+    print(f"共找到 {len(top_windows)} 个顶级窗口：")
+    # 3. 遍历并打印每个窗口的信息
+    for i, window in enumerate(top_windows):
+        try:
+            print(f"【窗口 {i + 1}】")
+            print(f'  window: {window}')
+            print(f"  窗口标题: {window.Name}")
+            print(f"  类名: {window.ClassName}")
+            print(f"  句柄: {window.NativeWindowHandle}")
+            print(f"  控件类型: {window.ControlType}")
+            print(f"  是否可见: {window.Exists()}")
+            print("-" * 50)
+        except Exception as e:
+            print(f"读取窗口失败: {e}")
+    return top_windows
 
 
 def GetFocusedControl() -> Optional[Control]:
@@ -11567,7 +11937,7 @@ def _FindTemplateInImages(screenImage: Any, templateImage: Any, confidence: floa
     try:
         import cv2
     except ImportError as ex:
-        raise ImportError("Image matching requires dependency 'opencv-python'. Reinstall uiautomation-new.") from ex
+        raise ImportError("Image matching requires dependency 'opencv-python'. Reinstall winuia-auto.") from ex
 
     if not 0 <= confidence <= 1:
         raise ValueError("confidence must be between 0 and 1.")
@@ -11648,7 +12018,7 @@ def FindImageOnScreen(imagePath: ImageSource, confidence: float = 0.9,
     try:
         import cv2
     except ImportError as ex:
-        raise ImportError("FindImageOnScreen requires dependency 'opencv-python'. Reinstall uiautomation-new.") from ex
+        raise ImportError("FindImageOnScreen requires dependency 'opencv-python'. Reinstall winuia-auto.") from ex
     if region and (region[2] <= 0 or region[3] <= 0):
         raise ValueError("region width and height must be greater than 0.")
     root = GetRootControl()
@@ -11751,7 +12121,7 @@ def CreateRapidOCR(params: Optional[Dict[str, Any]] = None):
     except ImportError as ex:
         raise ImportError(
             "OCR helpers require 'rapidocr' and 'onnxruntime'. "
-            "Install them with: pip install \"uiautomation-new[ocr]\""
+            "Install them with: pip install \"winuia-auto[ocr]\""
         ) from ex
     mergedParams = dict(RAPID_OCR_DEFAULT_PARAMS)
     mergedParams.update(params or {})
@@ -11905,7 +12275,7 @@ def _FuzzyTextScore(text: str, target: Optional[str], exact: bool,
     except ImportError as error:
         raise ImportError(
             "Fuzzy OCR matching requires 'rapidfuzz'. "
-            "Install it with 'pip install uiautomation_new[ocr]'."
+            "Install it with 'pip install winuia-auto[ocr]'."
         ) from error
     source = _NormalizeOCRFuzzyText(text, ignoreCase, fuzzyConfusions)
     pattern = _NormalizeOCRFuzzyText(target, ignoreCase, fuzzyConfusions)
@@ -12148,7 +12518,7 @@ def OCRClickText(text: str, control: Control, exact: bool = False,
     Return the matched OCR item with click information, or None if no match is found.
     """
     if not isinstance(control, Control):
-        raise TypeError('control must be a uiautomation Control object.')
+        raise TypeError('control must be a winuia Control object.')
     matches = control.OCRTextPositions(text=text, exact=exact, regex=regex,
                                        ignoreCase=ignoreCase, minScore=minScore,
                                        fuzzy=fuzzy, fuzzyThreshold=fuzzyThreshold,
@@ -12625,121 +12995,6 @@ def get_current_url(window: Control, name: str = '地址和搜索栏', max_depth
     return GetCurrentUrl(window, name, max_depth, use_regex)
 
 
-def SafeClick(x: Union[Control, int], y: Optional[int] = None,
-              waitTime: float = OPERATION_WAIT_TIME, fallbackToClick: bool = True,
-              useInvoke: bool = True, useLegacy: bool = True,
-              usePostMessage: bool = True, ancestorDepth: int = 3,
-              raiseException: bool = False,
-              humanLike: Optional[bool] = None,
-              curveFunc: Optional[Callable[[int, int, int, int, float], Tuple[float, float]]] = None,
-              duration: Optional[float] = None,
-              durationRange: Optional[Tuple[float, float]] = None,
-              **controlClickArgs) -> bool:
-    """
-    Safely click a screen point without moving the mouse when possible.
-
-    SafeClick(x, y) gets the control at the screen point, tries UIA InvokePattern
-    and LegacyIAccessible.DoDefaultAction silently on the hit control and a few
-    ancestors. If UIA patterns are unavailable, it tries a Win32 PostMessage
-    left-click to the native window at the point, then falls back to Click(x, y).
-
-    SafeClick(control, ...) is also accepted as a compatibility wrapper for
-    control.SafeClick(...).
-
-    Return bool, True if a silent action succeeds or is posted. Return False if
-    physical Click fallback is used or no action succeeds.
-
-    x: Control or int, a control to click safely or the screen x coordinate.
-    y: int, screen y coordinate when x is a coordinate.
-    waitTime: float.
-    fallbackToClick: bool, if True, use physical Click when silent attempts fail.
-    useInvoke: bool, if True, try UIA InvokePattern on the hit control and ancestors.
-    useLegacy: bool, if True, try LegacyIAccessible DoDefaultAction.
-    usePostMessage: bool, if True, try a Win32 PostMessage click before physical fallback.
-    ancestorDepth: int, number of parent controls to try after the hit control.
-    raiseException: bool, raise exceptions instead of returning False for invalid input or failed fallback.
-    humanLike: bool, if True, skip silent paths and use a human-like physical click.
-    curveFunc: callable, optional custom curve for human-like movement.
-    duration: float, optional exact seconds for the mouse to reach x, y.
-    durationRange: Tuple[float, float], optional random movement seconds.
-    controlClickArgs: keyword arguments passed to Control.SafeClick when x is a Control.
-    """
-    if isinstance(x, Control):
-        x.SafeClick(humanLike=humanLike, curveFunc=curveFunc,
-                    duration=duration, durationRange=durationRange, **controlClickArgs)
-        return True
-    if y is None:
-        if raiseException:
-            raise ValueError('SafeClick(x, y) requires both x and y coordinates.')
-        return False
-    x = int(x)
-    y = int(y)
-    if not IsPointInVirtualScreen(x, y):
-        if raiseException:
-            raise ValueError('SafeClick point ({}, {}) is outside the virtual screen.'.format(x, y))
-        return False
-
-    if _UseHumanLike(humanLike):
-        if fallbackToClick:
-            Click(x, y, waitTime, humanLike=True, curveFunc=curveFunc,
-                  duration=duration, durationRange=durationRange)
-            return False
-        if raiseException:
-            raise RuntimeError('SafeClick human-like physical click disabled at ({}, {}).'.format(x, y))
-        return False
-
-    hitControl = None
-    try:
-        hitControl = ControlFromPoint(x, y)
-    except Exception as ex:
-        if raiseException:
-            Logger.WriteLine('ControlFromPoint failed before SafeClick fallback: {}'.format(ex), ConsoleColor.Yellow)
-
-    currentControl = hitControl
-    for _ in range(max(1, ancestorDepth + 1)):
-        if not currentControl:
-            break
-        if useInvoke:
-            try:
-                pattern = currentControl.GetInvokePattern()
-                if pattern and pattern.Invoke(waitTime=waitTime):
-                    return True
-            except Exception as ex:
-                if raiseException:
-                    Logger.WriteLine('InvokePattern failed before SafeClick fallback: {}'.format(ex), ConsoleColor.Yellow)
-        if useLegacy:
-            try:
-                pattern = currentControl.GetLegacyIAccessiblePattern()
-                if pattern and pattern.DoDefaultAction(waitTime=waitTime):
-                    return True
-            except Exception as ex:
-                if raiseException:
-                    Logger.WriteLine('LegacyIAccessible DoDefaultAction failed before SafeClick fallback: {}'.format(ex), ConsoleColor.Yellow)
-        try:
-            currentControl = currentControl.GetParentControl()
-        except Exception:
-            break
-
-    if usePostMessage:
-        handle = 0
-        try:
-            handle = WindowFromPoint(int(x), int(y))
-            if not handle and hitControl:
-                handle = hitControl.NativeWindowHandle
-            if handle and _PostMouseClick(handle, x, y, waitTime):
-                return True
-        except Exception as ex:
-            if raiseException:
-                Logger.WriteLine('PostMessage click failed before SafeClick fallback: {}'.format(ex), ConsoleColor.Yellow)
-
-    if fallbackToClick:
-        Click(x, y, waitTime, humanLike=humanLike, curveFunc=curveFunc,
-              duration=duration, durationRange=durationRange)
-    elif raiseException:
-        raise RuntimeError('SafeClick failed at ({}, {}).'.format(x, y))
-    return False
-
-
 def ShowDesktop(waitTime: float = 1) -> None:
     """Show Desktop by pressing win + d"""
     SendKeys('{Win}d', waitTime=waitTime)
@@ -12775,7 +13030,7 @@ def WaitHotKeyReleased(hotkey: Tuple[int, int]) -> None:
 def RunByHotKey(keyFunctions: Dict[Tuple[int, int], Callable], stopHotKey: Optional[Tuple[int, int]] = None, exitHotKey: Tuple[int, int] = (ModifierKey.Control, Keys.VK_D), waitHotKeyReleased: bool = True) -> None:
     """
     Bind functions with hotkeys, the function will be run or stopped in another thread when the hotkey is pressed.
-    keyFunctions: Dict[Tuple[int, int], Callable], such as {(uiautomation.ModifierKey.Control, uiautomation.Keys.VK_1) : function}
+    keyFunctions: Dict[Tuple[int, int], Callable], such as {(winuia.ModifierKey.Control, winuia.Keys.VK_1) : function}
     stopHotKey: hotkey tuple
     exitHotKey: hotkey tuple
     waitHotKeyReleased: bool, if True, hotkey function will be triggered after the hotkey is released
@@ -12789,8 +13044,8 @@ def RunByHotKey(keyFunctions: Dict[Tuple[int, int], Callable], stopHotKey: Optio
             stopEvent.wait(1)
         print('main exit')
 
-    uiautomation.RunByHotKey({(uiautomation.ModifierKey.Control, uiautomation.Keys.VK_1) : main}
-                        , (uiautomation.ModifierKey.Control | uiautomation.ModifierKey.Shift, uiautomation.Keys.VK_2))
+    winuia.RunByHotKey({(winuia.ModifierKey.Control, winuia.Keys.VK_1) : main}
+                        , (winuia.ModifierKey.Control | winuia.ModifierKey.Shift, winuia.Keys.VK_2))
     """
     import traceback
 

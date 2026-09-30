@@ -11,7 +11,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import uiautomation as auto
+import winuia as auto
 
 
 _RUN_INTEGRATION = os.environ.get('UIAUTOMATION_RUN_BROWSER_INTEGRATION') == '1'
@@ -91,7 +91,7 @@ class BrowserIntegrationTest(unittest.TestCase):
         if not cls.browser_path:
             raise unittest.SkipTest('No {} executable was found.'.format(_BROWSER_KIND))
 
-        cls.temp_dir = tempfile.TemporaryDirectory(prefix='uiautomation-browser-test-')
+        cls.temp_dir = tempfile.TemporaryDirectory(prefix='winuia-browser-test-')
         cls.server = _BrowserTestServer(('127.0.0.1', 0), _PageHandler)
         cls.server_thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.server_thread.start()

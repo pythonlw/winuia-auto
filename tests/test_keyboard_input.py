@@ -7,7 +7,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from pynput.keyboard import Key
 
-keyboard_module = importlib.import_module('uiautomation.inputs.keyboard')
+keyboard_module = importlib.import_module('winuia.inputs.keyboard')
 
 
 class RecordingKeyboard:

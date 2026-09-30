@@ -5,10 +5,10 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import uiautomation as auto
-import uiautomation.browser as browser_module
-from uiautomation.browser import Browser
-from uiautomation.uiautomation import ControlType
+import winuia as auto
+import winuia.browser as browser_module
+from winuia.browser import Browser
+from winuia.winuia import ControlType
 
 
 class FakeAddressBar:
@@ -270,8 +270,8 @@ class BrowserApiTest(unittest.TestCase):
             console_hotkey=('ctrl', 'shift', 'j'),
         ))
 
-    def test_browser_api_is_released_as_version_0_0_8(self):
-        self.assertEqual(auto.VERSION, '0.0.8')
+    def test_browser_api_is_released_as_version_0_1_5(self):
+        self.assertEqual(auto.VERSION, '0.1.5')
 
     def test_chrome_and_edge_factories_request_the_expected_executable(self):
         window = FakeWindow()
@@ -587,6 +587,15 @@ class BrowserApiTest(unittest.TestCase):
 
     def test_top_level_package_exports_firefox_profile(self):
         self.assertIs(auto.FIREFOX_PROFILE, browser_module.FIREFOX_PROFILE)
+
+
+    def test_wait_page_load_aliases_wait_for_page_load(self):
+        browser = Browser(FakeWindow())
+
+        with mock.patch.object(browser, 'wait_for_page_load', return_value=True) as wait:
+            self.assertTrue(browser.WaitPageLoad(timeout=2))
+
+        wait.assert_called_once_with(timeout=2)
 
 
 if __name__ == '__main__':

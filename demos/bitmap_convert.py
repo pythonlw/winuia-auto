@@ -6,8 +6,8 @@ import time
 import ctypes
 import subprocess
 
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # not required after 'pip install uiautomation'
-from uiautomation import uiautomation as auto
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # not required after 'pip install winuia'
+from winuia import winuia as auto
 
 def bitmapToPilImageTest(bitmap: auto.Bitmap):
     try:

@@ -1,5 +1,5 @@
 
-import uiautomation as auto
+import winuia as auto
 import win32gui
 auto.SetDpiAwareness()
 
@@ -69,7 +69,7 @@ def get_browser_object(shop_name, class_name=None):
     window2 = auto.ControlFromHandle(doc_windows[0])
     if window2.Exists():
         print(f"成功获取窗口控制对象2: {window2}")
-    # window2 = uiautomation.PaneControl(RegexName='紫鸟浏览器专业版Superbrower', ClassName='Chrome_WidgetWin_1')
+    # window2 = winuia.PaneControl(RegexName='紫鸟浏览器专业版Superbrower', ClassName='Chrome_WidgetWin_1')
     return window2
 
 def click_button_by_command(hwnd, command_id):
@@ -108,7 +108,7 @@ def relative_position():
 def exists():
     # WaitUntilExists  阻塞等待，直到该控件出现在 UI 树中
     # WaitUntilDisappear 阻塞等待，直到该控件从 UI 树中消失
-    import uiautomation as auto
+    import winuia as auto
     # 等待某个控件出现（例如加载完成）
     login_btn = auto.ButtonControl(Name="登录")
     if login_btn.WaitUntilExists(timeout=10):
@@ -149,7 +149,7 @@ def  hotkey_Helper():
     control = window.EditControl(RegexName='地址和搜索栏')
     control.Press_Hotkey("ctrl", "a")
     control.Press_Hotkey("backspace")
-    control.SendKeys('https://pypi.org/project/uiautomation-new/')
+    control.SendKeys('https://pypi.org/project/winuia-auto/')
     # control.Press_Hotkey("ctrl", "v")
     control.Press_Hotkey("enter")
 
