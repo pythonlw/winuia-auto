@@ -7540,7 +7540,7 @@ class Control():
         recursiveSearch(self)
         return results
 
-    def PrintControlCount(self, controlType: int, maxDepth: int = 10) -> List['Control']:
+    def FindControlNum(self, controlType: int, maxDepth: int = 10) -> List['Control']:
         """
         Print count and names of controls matching controlType.
         Return matched controls.
@@ -12874,29 +12874,26 @@ def FindControl(control: Optional[Control], compare: Callable[[Control, int], bo
     return None
 
 
-def FindAll(control: Control, controlType: Optional[int] = None, maxDepth: int = 10,
+def FindAll(controlType: Optional[int] = None, control: Control = None, maxDepth: int = 10,
             includeSelf: bool = True, ignoreExceptions: bool = True,
             compare: Optional[Callable[[Control], bool]] = None) -> List[Control]:
     """
     Find all controls under control that match controlType and optional compare predicate.
     Return List[Control].
     """
+    if not control:
+        control = GetRootControl()
     return control.FindAll(controlType, maxDepth, includeSelf, ignoreExceptions, compare)
 
-def FindControlNum(window: Control, controlType: int, maxDepth: int = 10) -> List[Control]:
+
+def FindControlNum(controlType: Optional[int] = None, control: Control = None, maxDepth: int = 10) -> List[Control]:
     """
     Print count and names of controls matching controlType under window.
     Return matched controls.
     """
-    return window.PrintControlCount(controlType, maxDepth)
-
-
-def find_control_num(window: Control, control_type: int, max_depth: int = 10) -> List[Control]:
-    """
-    Snake-case helper to print count and names of controls matching control_type.
-    Return matched controls.
-    """
-    return FindControlNum(window, control_type, max_depth)
+    if not control:
+        control = GetRootControl()
+    return control.FindControlNum(controlType, maxDepth)
 
 
 def GetCurrentTab(window: Control, maxDepth: int = 10) -> Optional[TabItemControl]:

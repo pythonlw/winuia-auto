@@ -20,6 +20,29 @@ Development tools remain optional:
 pip install "winuia-auto[dev]"
 ```
 
+MCP server support and the agent Skills are opt-in extras. A plain
+`pip install winuia-auto` stays a library install: it pulls no MCP dependency
+and writes nothing outside site-packages.
+
+```bash
+pip install "winuia-auto[mcp]"      # MCP server (mcp 1.x and 2.x)
+pip install "winuia-auto[skills]"   # deploy the bundled Skills (see below)
+```
+
+### Which commands do you need?
+
+| 操作 | 是否需要 |
+| --- | --- |
+| `pip install "winuia-auto[skills]"` | 安装技能包及部署命令 |
+| `winuia-skills` | 将技能复制到 Codex 技能目录（默认 `~/.codex/skills`） |
+| `pip install "winuia-auto[mcp]"` | 需要运行 MCP Server 时安装 |
+| `winuia-skills --write-config` | 需要自动注册 MCP 时才考虑 |
+
+Every row is opt-in. `pip install winuia-auto` on its own is a plain library
+install: no MCP dependency, and nothing is written outside `site-packages`.
+The Skills are written for the MCP tools, so install the `mcp` extra too when
+you intend to use them.
+
 ## Compatibility
 
 The public compatibility layer is intentionally preserved:
@@ -1007,7 +1030,7 @@ def login_judge_xpath():
 
     text2 = xpath.find("//Text[contains(@Name, 'Sign in or crea') or contains(@Name, '登录')]")
     time.sleep(5)
-    if not text2.Exists(1):
+    if not text2:
         return
 
     # 输入邮箱
@@ -1027,14 +1050,14 @@ def login_judge_xpath():
     time.sleep(1.5)
     # windows 安全中心
     cancel_btn = xpath.find("//Button[@Name='Cancel' or @Name='取消']")
-    if cancel_btn.Exists(1):
+    if cancel_btn:
         cancel_btn.Click()
         time.sleep(0.5)
         next_btn.Click()
 
     for i in range(10):
         pwd_edit = xpath.find("//Edit[@AutomationId='ap_password']")
-        if pwd_edit.Exists(1):
+        if pwd_edit:
             break
         time.sleep(1)
 
@@ -1051,7 +1074,7 @@ def login_judge_xpath():
     # 保存密码弹窗
     for i in range(8):
         no_use = window.ButtonControl(Name='不用了')
-        if no_use.Exists(1):
+        if no_use:
             no_use.Click()
             break
         time.sleep(1)
@@ -1092,3 +1115,124 @@ selected element's details on the right:
 The generated XPath values come from the same properties that `UIXPath` matches
 on, so the usual workflow is: inspect the element, copy its XPath, then reuse that
 XPath in the automation script.
+
+## MCP Server
+
+`winuia-auto` ships an MCP (Model Context Protocol) server so an agent can drive
+Windows UI Automation through tools instead of hand-written scripts. The SDK is
+an optional dependency:
+
+```bash
+pip install "winuia-auto[mcp]"
+```
+
+Both `mcp` 1.x (`FastMCP`) and 2.x (`MCPServer`) are supported; the server picks
+the right API at import time. Run it over stdio:
+
+```bash
+python -m winuia.mcp.server
+```
+
+Register it with Codex by adding this to `~/.codex/config.toml`, using the
+interpreter that has the extra installed (the absolute path matters, because the
+server is launched by the app, not by your shell):
+
+```toml
+[mcp_servers.winuia-auto]
+command = "C:\\Path\\To\\python.exe"
+args = ["-m", "winuia.mcp.server"]
+```
+
+The same snippet can be written for you:
+
+```bash
+winuia-skills --write-config              # adds the section if it is missing
+winuia-skills --print-mcp-config          # or just print it
+```
+
+### Tools
+
+The server exposes 48 tools. Normal calls return JSON; the screenshot tools may
+return MCP image content when `return_image=true`. Failures come back as
+`{"ok": false, "error": "...", "error_type": "..."}` instead of a bare
+"tool failed" message.
+
+| Group | Tools |
+| --- | --- |
+| Windows | `list_windows`, `get_active_window`, `get_window_info`, `activate_window`, `wait_for_window`, `set_window_state`, `move_resize_window`, `close_window` |
+| Inspect | `get_control_tree`, `find_controls`, `find_controls_by_xpath`, `get_control_info`, `get_control_text`, `get_focused_control`, `wait_for_control`, `wait_for_property` |
+| Interact | `click_control`, `click_control_by_xpath`, `right_click_control`, `set_text`, `send_keys`, `scroll_control`, `get_selected_items` |
+| Browser | `browser_windows`, `browser_tabs`, `browser_state`, `browser_navigate`, `browser_back`, `browser_forward`, `browser_reload`, `browser_select_tab`, `browser_new_tab`, `browser_close_tab`, `browser_page_text`, `browser_links`, `browser_execute_javascript` |
+| Visual fallback | `take_screenshot`, `capture_screen`, `capture_region`, `ocr_find_text`, `click_ocr_text`, `find_image`, `wait_image`, `click_image`, `click_coordinates`, `drag_coordinates` |
+| Diagnostics | `get_runtime_status`, `get_last_error` |
+
+Behaviour worth knowing:
+
+- `set_text` writes through `ValuePattern` (with a `LegacyIAccessiblePattern`
+  fallback and keyboard as the last resort) and reads the value back, reporting
+  `verified` and the resulting `value`.
+- `find_controls_by_xpath` uses the project's `UIXPath` engine. Because XPath
+  matches do not carry child-index paths, `click_control_by_xpath` re-evaluates
+  the query and refuses to act unless it resolves to exactly one control.
+- Only `GetChildren`-style child-index paths are used, so `path` values are not
+  permanent. `click_control` / `right_click_control` / `set_text` accept
+  `expect_name` / `expect_automation_id` and refuse to act when the control no
+  longer matches.
+- `send_keys` requires the target window to be confirmed in the foreground and
+  refuses `alt+f4`, `ctrl+w`, `ctrl+q` and `shift+delete` unless you pass
+  `confirm_risky=true`.
+- Focus, keyboard and mouse operations are serialized inside one MCP server
+  process so synchronous tool calls cannot intentionally interleave.
+- `browser_navigate` accepts only http/https and refuses loopback/private/
+  link-local hosts unless you pass `allow_private=true`.
+- Browser tab close and JavaScript execution require the explicit
+  `confirm_close=true` / `confirm_javascript=true` flags.
+- `browser_execute_javascript` sends code but does not capture the JavaScript
+  return value; verify the resulting page state with another tool.
+- `wait_for_property` polls a numeric UIA `PropertyId` and supports `equals`,
+  `contains`, `regex`, and `nonempty` matching.
+- Results are size-bounded. A tool that limited its own list reports
+  `truncated`; a payload that had to be trimmed to fit reports `budget_truncated`.
+
+The OCR tools need the OCR extra; template matching needs the visual extra:
+
+```bash
+pip install "winuia-auto[ocr]"
+pip install "winuia-auto[visual]"
+```
+
+## Agent Skills
+
+The package bundles three Skills that describe the intended workflows for the
+MCP tools:
+
+| Skill | Purpose |
+| --- | --- |
+| `winuia-desktop` | Inspect and automate desktop windows, with the verification and safety rules |
+| `winuia-browser` | Chrome/Edge tabs, navigation and page text |
+| `winuia-visual` | Screenshot, OCR and image matching fallback |
+
+Installing the package does not deploy them anywhere; the files are inert until
+you ask for them:
+
+```bash
+pip install "winuia-auto[skills]"
+winuia-skills                       # deploys into ~/.codex/skills
+```
+
+`winuia-skills` never deletes an existing skill directory: it skips directories
+that are already there and tells you to pass `--force`, which moves the old
+directory to `*.bak-<timestamp>` before copying. Other destinations and helpers:
+
+```bash
+winuia-skills --skills-dir ~/.agents/skills   # other agent layouts
+winuia-skills --write-config                  # also register the MCP server
+winuia-skills --print-mcp-config              # print the config.toml snippet only
+```
+
+The equivalent module entry points work without the CLI on `PATH`:
+
+```bash
+python -m winuia.mcp.install_codex --write-config
+python -m winuia.mcp.install_codex --skills-dir ~/.codex/skills
+```

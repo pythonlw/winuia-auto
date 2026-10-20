@@ -2,3 +2,4 @@ include LICENSE
 include readme.md
 recursive-include winuia *.py py.typed
 recursive-include winuia/bin *.dll
+recursive-include winuia/skills *.md

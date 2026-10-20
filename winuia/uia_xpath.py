@@ -48,7 +48,11 @@ class UIXPath:
         if not xpath:
             return []
         if self._is_simple_xpath(xpath):
-            return self._fast_find_all(xpath)
+            try:
+                return self._fast_find_all(xpath)
+            except (ValueError, IndexError, re.error):
+                # 快速解析器的任何边界异常都回退到完整 XPath 引擎，避免错误结果。
+                return self._full_xpath_find_all(xpath, refresh=refresh)
         return self._full_xpath_find_all(xpath, refresh=refresh)
 
     def find_all_by_xpath(self, xpath: str, refresh: bool = False) -> List[Control]:
@@ -68,42 +72,110 @@ class UIXPath:
     # ==================== 判断 XPath 类型 ====================
 
     def _is_simple_xpath_old(self, xpath: str) -> bool:
-        """
-        判断是否可以使用快速 UIA 查询。
-        修复说明：忽略引号内的字符串内容，避免 'or'/'and' 文本误判[cite: 4]。
-        """
-        if "::" in xpath or "|" in xpath:
-            return False
-
-        # 剥离单双引号内的纯字符串内容，防止把 @Name='... or ...' 误判为 XPath 语法关键字[cite: 4]
-        clean_xpath = re.sub(r"(['\"]).*?\1", "", xpath)
-
-        # 轴定位、复杂函数或结构性 and/or (非单个谓词条件内的简单 or) 交给 lxml处理
-        if re.search(r"\b(not|last|position|string-length|starts-with)\s*\(", clean_xpath, re.I):
-            return False
-        if re.search(r"\]\s*(and|or)\s*\[", clean_xpath, re.I):
-            return False
-
-        return True
+        """兼容旧接口；使用与快速解析器一致的严格判定。"""
+        return self._is_simple_xpath(xpath)
 
     def _is_simple_xpath(self, xpath: str) -> bool:
         """
-        判断是否可以使用快速 UIA 查询。
-        修复说明：忽略引号内的字符串内容，避免 'or'/'and' 文本误判[cite: 4]。
+        只有完全落在快速解析器支持的保守语法子集内才走快速路径。
+        快速子集：节点名或 *、路径/子代路径、数字位置谓词、
+        @属性='字面量'、contains(@属性, '字面量')；多个谓词表示 AND。
+        and/or、not()、轴、联合、其他函数及未知谓词均回退到 lxml。
         """
-        if "::" in xpath or "|" in xpath:
+        path = xpath.strip()
+        if not path or path in (".", "..") or "::" in path or "|" in path:
+            return False
+        if path.startswith(".//"):
+            path = path[3:]
+        elif path.startswith("//"):
+            path = path[2:]
+        elif path.startswith("/"):
+            path = path[1:]
+        try:
+            parts = self._split_xpath(path)
+            if not parts:
+                return False
+            for segment in parts:
+                match = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_.-]*|\*)(.*)", segment.strip())
+                if not match:
+                    return False
+                _, tail = match.groups()
+                predicates = self._extract_predicates(tail)
+                if self._strip_predicates(tail):
+                    return False
+                # 位置谓词具有顺序语义；仅在最后且最多一个时，快速实现才等价。
+                position_indexes = [i for i, pred in enumerate(predicates) if pred.strip().isdigit()]
+                if len(position_indexes) > 1 or (position_indexes and position_indexes[0] != len(predicates) - 1):
+                    return False
+                for pred in predicates:
+                    pred = pred.strip()
+                    if pred.isdigit():
+                        if int(pred) < 1:
+                            return False
+                        continue
+                    literal = r"(?:'[^']*'|\"[^\"]*\")"
+                    attr = r"@[A-Za-z_][A-Za-z0-9_.:-]*"
+                    if re.fullmatch(attr + r"\s*=\s*" + literal, pred):
+                        continue
+                    if re.fullmatch(r"contains\s*\(\s*" + attr + r"\s*,\s*" + literal + r"\s*\)", pred, re.I):
+                        continue
+                    return False
+            return True
+        except (ValueError, re.error):
             return False
 
-        # 剥离单双引号内的纯字符串内容，防止把 @Name='... or ...' 误判为 XPath 语法关键字[cite: 4]
-        clean_xpath = re.sub(r"(['\"]).*?\1", "", xpath)
+    @staticmethod
+    def _extract_predicates(text: str) -> List[str]:
+        """扫描提取 [] 谓词；正确忽略引号内的 ]，拒绝括号不配对。"""
+        predicates, depth, quote, start = [], 0, None, None
+        for i, char in enumerate(text):
+            if quote:
+                if char == quote:
+                    quote = None
+                continue
+            if char in ("'", '"'):
+                quote = char
+            elif char == "[":
+                if depth == 0:
+                    start = i + 1
+                depth += 1
+            elif char == "]":
+                if depth == 0:
+                    raise ValueError("XPath 中存在多余的 ]")
+                depth -= 1
+                if depth == 0:
+                    predicates.append(text[start:i])
+                    start = None
+        if quote or depth:
+            raise ValueError("XPath 谓词或字符串未闭合")
+        return predicates
 
-        # 轴定位、复杂函数或结构性 and/or (非单个谓词条件内的简单 or) 交给 lxml处理
-        if re.search(r"\b(not|last|position|string-length|starts-with)\s*\(", clean_xpath, re.I):
-            return False
-        if re.search(r"\]\s*(and|or)\s*\[", clean_xpath, re.I):
-            return False
-
-        return True
+    @classmethod
+    def _strip_predicates(cls, text: str) -> str:
+        """删除完整谓词后检查是否存在未被解析的尾部内容。"""
+        out, depth, quote = [], 0, None
+        for char in text:
+            if quote:
+                if depth == 0:
+                    out.append(char)
+                if char == quote:
+                    quote = None
+                continue
+            if char in ("'", '"'):
+                quote = char
+                if depth == 0:
+                    out.append(char)
+            elif char == "[":
+                depth += 1
+            elif char == "]":
+                depth -= 1
+                if depth < 0:
+                    raise ValueError("XPath 中存在多余的 ]")
+            elif depth == 0:
+                out.append(char)
+        if quote or depth:
+            raise ValueError("XPath 谓词或字符串未闭合")
+        return "".join(out).strip()
 
     # ==================== Fast XPath ====================
 
@@ -231,78 +303,35 @@ class UIXPath:
         return result
 
     def _parse_node(self, segment: str) -> Dict[str, Any]:
-        """
-        解析单个 XPath 节点，支持条件组以及多 contains / @Attr 的 or/and 逻辑
-        针对包含 'or'/'and' 单词的字符串做安全防护
-        """
+        """解析快速 XPath 子集中的单个节点；不支持的语法由调用方回退到 lxml。"""
         result = {"control_type": None, "or_groups": [], "index": None}
         segment_str = segment.strip()
-
-        # 语法检查：如果包含 '(' 但不包含 '['，说明写错了 XPath 语法（如 //Edit(@attr=...)）
-        if "(" in segment_str and "[" not in segment_str:
-            raise ValueError(
-                f"XPath 语法错误: 谓词条件必须用 '[' 和 ']' 包裹，例如 //Edit[@AutomationId='...']，收到的是: {segment_str}")
-
-        match = re.match(r"^([A-Za-z_][A-Za-z0-9_-]*|\*)(.*)$", segment_str)
+        match = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_.-]*|\*)(.*)", segment_str)
         if not match:
-            return result
-
-        control_type, predicate = match.groups()
+            raise ValueError(f"快速 XPath 无法解析节点：{segment_str!r}")
+        control_type, predicate_text = match.groups()
         if control_type != "*":
             result["control_type"] = control_type
-        if not predicate:
-            return result
-
-        for condition in re.findall(r"\[([^\]]*)\]", predicate):
+        predicates = self._extract_predicates(predicate_text)
+        if self._strip_predicates(predicate_text):
+            raise ValueError(f"快速 XPath 存在未识别语法：{segment_str!r}")
+        for condition in predicates:
             condition = condition.strip()
-
-            # 位置索引 [1], [2]
             if condition.isdigit():
-                result["index"] = int(condition)
+                index = int(condition)
+                if index < 1:
+                    raise ValueError("XPath 位置索引必须从 1 开始")
+                result["index"] = index
                 continue
-
-            # --- 防止字符串内部的 'or' / 'and' 干扰逻辑分割 ---
-            string_literals = []
-
-            def _mask_string(m):
-                string_literals.append(m.group(2))
-                return f"{m.group(1)}__STR_{len(string_literals) - 1}__{m.group(1)}"
-
-            # 屏蔽字符串内容
-            masked_condition = re.sub(r"(['\"])(.*?)\1", _mask_string, condition)
-
-            # 支持 and 和 or 分割
-            or_branches = re.split(r"\s+or\s+", masked_condition, flags=re.I)
-            group_conditions = []
-
-            for branch in or_branches:
-                branch_dict = {"conditions": [], "contains": []}
-
-                def _unmask(text):
-                    def _replace_str(m):
-                        idx = int(m.group(1))
-                        return string_literals[idx] if idx < len(string_literals) else ""
-
-                    return re.sub(r"__STR_(\d+)__", _replace_str, text)
-
-                # 匹配 @Attr = 'value'
-                for m in re.finditer(r"@([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*(['\"])(.*?)\2", branch):
-                    attr_name = m.group(1)
-                    raw_val = _unmask(m.group(3))
-                    branch_dict["conditions"].append((attr_name, raw_val))
-
-                # 匹配 contains(@Attr, 'value')
-                for m in re.finditer(r"contains\s*\(\s*@([A-Za-z_][A-Za-z0-9_-]*)\s*,\s*(['\"])(.*?)\2\s*\)", branch,
-                                     re.I):
-                    attr_name = m.group(1)
-                    raw_val = _unmask(m.group(3))
-                    branch_dict["contains"].append((attr_name, raw_val))
-
-                if branch_dict["conditions"] or branch_dict["contains"]:
-                    group_conditions.append(branch_dict)
-
-            if group_conditions:
-                result["or_groups"].append(group_conditions)
+            m = re.fullmatch(r"@([A-Za-z_][A-Za-z0-9_.:-]*)\s*=\s*(['\"])(.*?)\2", condition, re.S)
+            if m:
+                result["or_groups"].append([{"conditions": [(m.group(1), m.group(3))], "contains": []}])
+                continue
+            m = re.fullmatch(r"contains\s*\(\s*@([A-Za-z_][A-Za-z0-9_.:-]*)\s*,\s*(['\"])(.*?)\2\s*\)", condition, re.I | re.S)
+            if m:
+                result["or_groups"].append([{"conditions": [], "contains": [(m.group(1), m.group(3))]}])
+                continue
+            raise ValueError(f"快速 XPath 不支持该谓词：{condition!r}")
         return result
 
     # ==================== UIA 控件匹配 ====================

@@ -22,6 +22,8 @@ requires = [
     'comtypes>=1.2.1',
     'pywin32>=306; platform_system=="Windows"',
     'pynput>=1.7.6',
+    # UIXPath and the element inspector import lxml at module import time.
+    'lxml>=4.9.0',
 ]
 
 
@@ -30,6 +32,12 @@ if _bdist_wheel:
         def finalize_options(self):
             super().finalize_options()
             self.root_is_pure = False
+
+        def get_tag(self):
+            # The wheel is platform-specific only because it bundles native
+            # UIAutomation DLLs; it contains no CPython ABI extensions.
+            _, _, platform_tag = super().get_tag()
+            return 'py3', 'none', platform_tag
 else:
     bdist_wheel = None
 
@@ -47,9 +55,15 @@ setup(
     platforms='Windows Only',
     packages=find_packages(),
     include_package_data=False,
-    package_data={'winuia': ['py.typed', 'bin/*.dll']},
+    # Bundled Skills ship with the package; they are inert until deployed with
+    # the "skills" extra / the winuia-skills command.
+    package_data={'winuia': ['py.typed', 'bin/*.dll', 'skills/*/SKILL.md',
+                             'skills/*/references/*.md']},
     entry_points={
-        'console_scripts': ['winuia=winuia.cli:main'],
+        'console_scripts': [
+            'winuia=winuia.cli:main',
+            'winuia-skills=winuia.mcp.install_codex:main',
+        ],
     },
     long_description=README.read_text(encoding='utf-8') if README.exists() else 'Python UIAutomation for Windows.',
     long_description_content_type='text/markdown',
@@ -71,6 +85,12 @@ setup(
     extras_require={
         # Retain the old extra names so existing install commands remain valid.
         # Their dependencies are now installed by default.
+        # Both mcp 1.x (FastMCP) and 2.x (MCPServer) are supported.
+        'mcp': ['mcp>=1.9.0',],
+        # The Skills are plain Markdown files that ship with every install and
+        # are only deployed to an agent skill directory when you ask for them:
+        #   pip install "winuia-auto[skills]" && winuia-skills
+        'skills': [],
         'visual': ['Pillow>=10.0.0', 'numpy>=1.24.0',],
         'input-fallback': [],
         'ocr': ['rapidocr>=3.9.0', 'rapidfuzz>=3.0.0', 'onnxruntime>=1.28.0', 'opencv-python>=4.8.0',],

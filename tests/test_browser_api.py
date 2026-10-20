@@ -270,8 +270,8 @@ class BrowserApiTest(unittest.TestCase):
             console_hotkey=('ctrl', 'shift', 'j'),
         ))
 
-    def test_browser_api_is_released_as_version_0_1_5(self):
-        self.assertEqual(auto.VERSION, '0.1.5')
+    def test_browser_api_is_released_as_version_0_2_0(self):
+        self.assertEqual(auto.VERSION, '0.2.0')
 
     def test_chrome_and_edge_factories_request_the_expected_executable(self):
         window = FakeWindow()

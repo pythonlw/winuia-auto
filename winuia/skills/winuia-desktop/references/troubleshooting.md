@@ -1,0 +1,21 @@
+# Troubleshooting
+
+- Empty or incomplete tree: verify the target HWND, activate the window, then retry with a larger `max_depth`/`max_nodes` within limits.
+- Stale `path`: re-run `get_control_tree` or `find_controls`; child-index paths are not permanent identifiers.
+- `{"ok": false, "error": ...}` responses are expected tool failures (stale path, no such pattern, disabled control); the payload carries the real message, so do not retry blindly.
+- `unreadable: true` on a tree node means every property read failed for that control; re-inspect the window instead of treating the node as empty.
+- `truncated: true` means the result was trimmed to the size budget; lower `max_depth`/`max_nodes` or narrow the filters and query again.
+- `wait_for_control`/`wait_for_window` returning `found: false` means the target never appeared before the timeout; check the window handle and the filters.
+- `wait_for_control` returning `{"ok": false}` with `kept failing` means the lookup itself errored (dead HWND, UIA problem) - that is not a timeout.
+- `wait_for_property` returning `found: false` means the property did not meet the requested condition before timeout. Re-evaluate the property ID, path, and application state before retrying.
+- `send_keys` refusing with "not confirmed in the foreground" means nothing was typed; activate the window again or use `set_text`.
+- `send_keys` refusing a risky shortcut means you must pass `confirm_risky=true` before it will send `alt+f4` / `ctrl+w` / `ctrl+q` / `shift+delete`.
+- `browser_navigate` refusing a private host means the URL was loopback/private/link-local; pass `allow_private=true` only for an intentional local target.
+- `set_text` with `verified: null` means the control exposes no readable value; confirm the result visually instead of assuming success.
+- OCR import error: install `winuia-auto[ocr]` in the MCP server's Python environment.
+- Image matching import error: install `winuia-auto[visual]` in the MCP server's Python environment.
+- Screenshot failure: verify window visibility, permissions, and the returned file path.
+- Region capture outside the window: re-read `get_window_info`; OCR and image coordinates may be stale after a move or resize.
+- Browser tools cannot find a window: make sure Chrome/Edge is running and select the correct browser name/title.
+- MCP startup failure: check that the MCP SDK is installed in the exact Python environment configured in the client.
+- Use `get_last_error` after a failed tool call, but rely on the failing tool's structured result for the primary diagnosis.

@@ -52,7 +52,23 @@ class PackagingMetadataTest(unittest.TestCase):
     def test_console_script_runs_the_winuia_cli(self):
         entry_points = _setup_kwargs()['entry_points']
 
-        self.assertEqual(entry_points['console_scripts'], ['winuia=winuia.cli:main'])
+        self.assertIn('winuia=winuia.cli:main', entry_points['console_scripts'])
+
+    def test_console_script_deploys_the_bundled_skills(self):
+        entry_points = _setup_kwargs()['entry_points']
+
+        self.assertIn('winuia-skills=winuia.mcp.install_codex:main',
+                      entry_points['console_scripts'])
+
+    def test_skills_ship_with_the_package_but_need_an_extra(self):
+        kwargs = _setup_kwargs()
+
+        self.assertIn('skills/*/SKILL.md', kwargs['package_data']['winuia'])
+        self.assertIn('skills', kwargs['extras_require'])
+        self.assertEqual(kwargs['extras_require']['skills'], [])
+
+        mcp_extra = kwargs['extras_require']['mcp']
+        self.assertTrue(any(dep.startswith('mcp') for dep in mcp_extra))
 
     def test_ocr_extra_installs_rapidocr_rapidfuzz_and_onnxruntime(self):
         extras_require = _setup_keyword_value('extras_require')
