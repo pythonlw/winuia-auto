@@ -38,15 +38,15 @@ def main():
     treeScrollPattern.SetScrollPercent(auto.ScrollPattern.NoScrollValue, 0)
     treeScrollPattern.SetScrollPercent(auto.ScrollPattern.NoScrollValue, 100)
     if cmdWindow:
-        auto.Logger.ColorfullyWriteLine('Scroll to top by SendKeys <Color=Cyan>Ctrl+Home</Color>')
+        auto.Logger.ColorfullyWriteLine('Scroll to top by SendKey <Color=Cyan>Ctrl+Home</Color>')
         cmdWindow.SetActive(waitTime=1)
     mmcWindow.SetActive(waitTime=1)
-    tree.SendKeys('{Ctrl}{Home}', waitTime=1)
+    tree.SendKey('{Ctrl}{Home}', waitTime=1)
     if cmdWindow:
-        auto.Logger.ColorfullyWriteLine('Scroll to bottom by SendKeys <Color=Cyan>Ctrl+End</Color>')
+        auto.Logger.ColorfullyWriteLine('Scroll to bottom by SendKey <Color=Cyan>Ctrl+End</Color>')
         cmdWindow.SetActive(waitTime=1)
     mmcWindow.SetActive(waitTime=1)
-    tree.SendKeys('{Ctrl}{End}', waitTime=1)
+    tree.SendKey('{Ctrl}{End}', waitTime=1)
     if cmdWindow:
         auto.Logger.ColorfullyWriteLine('Scroll to top by <Color=Cyan>WheelUp</Color>')
         cmdWindow.SetActive(waitTime=1)

@@ -214,9 +214,9 @@ def register(mcp: FastMCP):
 
         if not method:
             ctrl.SetFocus()
-            from winuia import Press_Hotkey, SendKeys
+            from winuia import Press_Hotkey, SendKey
             Press_Hotkey("ctrl", "a")
-            SendKeys(text)
+            SendKey(text)
             method = "focus_and_send_keys"
             value, read_error = _read_back(ctrl, text)
 
@@ -240,13 +240,13 @@ def register(mcp: FastMCP):
     @guarded
     @serialized_input
     def send_keys(hwnd: int, keys_or_text: str, confirm_risky: bool = False) -> str:
-        """Send winuia SendKeys syntax to a window that must reach the foreground first.
+        """Send winuia SendKey syntax to a window that must reach the foreground first.
 
         Destructive shortcuts (alt+f4, ctrl+w, ctrl+q, shift+delete) need
         confirm_risky=True. Even then, global keyboard input races with the user
         taking focus, so `verified` is always false and the UI must be re-read.
         """
-        from winuia import GetForegroundWindow, SendKeys
+        from winuia import GetForegroundWindow, SendKey
         window = get_window_by_hwnd(hwnd)
         process_id = window.get_process_id()
         activated = bool(window.activate())
@@ -268,7 +268,7 @@ def register(mcp: FastMCP):
                 "error": f"Refusing to send {risky} without confirm_risky=True.",
                 "risky_shortcut": risky,
             }, ensure_ascii=False)
-        SendKeys(keys_or_text)
+        SendKey(keys_or_text)
         return json.dumps({
             "ok": True,
             "operation_sent": "send_keys",

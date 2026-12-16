@@ -57,28 +57,28 @@ def DemoCN():
     cx, cy = auto.GetScreenSize()
     notepadWindow.MoveWindow(cx // 2, 20, cx // 2, cy // 2)
     time.sleep(0.5)
-    notepadWindow.EditControl().SendKeys('Hello!!!', 0.05)
+    notepadWindow.EditControl().SendKey('Hello!!!', 0.05)
     time.sleep(1)
 
     thisWindow.SetActive()
     auto.Logger.ColorfullyWrite('运行"<Color=Cyan>winuia -h</Color>"显示帮助\n\n')
     time.sleep(3)
 
-    cmdWindow.SendKeys('{} -h'.format(scirptName) + '{Enter}', 0.05)
+    cmdWindow.SendKey('{} -h'.format(scirptName) + '{Enter}', 0.05)
     time.sleep(3)
 
     thisWindow.SetActive()
     auto.Logger.ColorfullyWrite('运行"<Color=Cyan>winuia -r -d1</Color>"显示所有顶层窗口, 即桌面的子窗口\n\n')
     time.sleep(3)
 
-    cmdWindow.SendKeys('{} -r -d1 -t0'.format(scirptName) + '{Enter}', 0.05)
+    cmdWindow.SendKey('{} -r -d1 -t0'.format(scirptName) + '{Enter}', 0.05)
     time.sleep(3)
 
     thisWindow.SetActive()
     auto.Logger.ColorfullyWrite('运行"<Color=Cyan>winuia -c</Color>"显示鼠标光标下的控件\n\n')
     time.sleep(3)
 
-    cmdWindow.SendKeys('{} -c -t3'.format(scirptName) + '{Enter}', 0.05)
+    cmdWindow.SendKey('{} -c -t3'.format(scirptName) + '{Enter}', 0.05)
     notepadWindow.SetActive()
     notepadWindow.MoveCursorToMyCenter()
     time.sleep(3)
@@ -88,7 +88,7 @@ def DemoCN():
     auto.Logger.ColorfullyWrite('运行"<Color=Cyan>winuia -a</Color>"显示鼠标光标下的控件和它的所有父控件\n\n')
     time.sleep(3)
 
-    cmdWindow.SendKeys('{} -a -t3'.format(scirptName) + '{Enter}', 0.05)
+    cmdWindow.SendKey('{} -a -t3'.format(scirptName) + '{Enter}', 0.05)
     notepadWindow.SetActive()
     notepadWindow.MoveCursorToMyCenter()
     time.sleep(3)
@@ -98,7 +98,7 @@ def DemoCN():
     auto.Logger.ColorfullyWrite('运行"<Color=Cyan>winuia</Color>"显示当前激活窗口和它的所有子控件\n\n')
     time.sleep(3)
 
-    cmdWindow.SendKeys('{} -t3'.format(scirptName) + '{Enter}', 0.05)
+    cmdWindow.SendKey('{} -t3'.format(scirptName) + '{Enter}', 0.05)
     notepadWindow.SetActive()
     notepadWindow.EditControl().Click()
     time.sleep(3)
@@ -133,28 +133,28 @@ def DemoEN():
     cx, cy = auto.GetScreenSize()
     notepadWindow.MoveWindow(cx // 2, 20, cx // 2, cy // 2)
     time.sleep(0.5)
-    notepadWindow.EditControl().SendKeys('Hello!!!', 0.05)
+    notepadWindow.EditControl().SendKey('Hello!!!', 0.05)
     time.sleep(1)
 
     thisWindow.SetActive()
     auto.Logger.ColorfullyWrite('run "<Color=Cyan>winuia -h</Color>" to display the help\n\n')
     time.sleep(3)
 
-    cmdWindow.SendKeys('{} -h'.format(scriptName) + '{Enter}', 0.05)
+    cmdWindow.SendKey('{} -h'.format(scriptName) + '{Enter}', 0.05)
     time.sleep(3)
 
     thisWindow.SetActive()
     auto.Logger.ColorfullyWrite('run "<Color=Cyan>winuia -r -d1</Color>" to display the top level windows, desktop\'s children\n\n')
     time.sleep(3)
 
-    cmdWindow.SendKeys('{} -r -d1 -t0'.format(scriptName) + '{Enter}', 0.05)
+    cmdWindow.SendKey('{} -r -d1 -t0'.format(scriptName) + '{Enter}', 0.05)
     time.sleep(3)
 
     thisWindow.SetActive()
     auto.Logger.ColorfullyWrite('run "<Color=Cyan>winuia -c</Color>" to display the control under mouse cursor\n\n')
     time.sleep(3)
 
-    cmdWindow.SendKeys('{} -c -t3'.format(scriptName) + '{Enter}', 0.05)
+    cmdWindow.SendKey('{} -c -t3'.format(scriptName) + '{Enter}', 0.05)
     notepadWindow.SetActive()
     notepadWindow.MoveCursorToMyCenter()
     time.sleep(3)
@@ -164,7 +164,7 @@ def DemoEN():
     auto.Logger.ColorfullyWrite('run "<Color=Cyan>winuia -a</Color>" to display the control under mouse cursor and its ancestors\n\n')
     time.sleep(3)
 
-    cmdWindow.SendKeys('{} -a -t3'.format(scriptName) + '{Enter}', 0.05)
+    cmdWindow.SendKey('{} -a -t3'.format(scriptName) + '{Enter}', 0.05)
     notepadWindow.SetActive()
     notepadWindow.MoveCursorToMyCenter()
     time.sleep(3)
@@ -174,7 +174,7 @@ def DemoEN():
     auto.Logger.ColorfullyWrite('run "<Color=Cyan>winuia</Color>" to display the active window\n\n')
     time.sleep(3)
 
-    cmdWindow.SendKeys('{} -t3'.format(scriptName) + '{Enter}', 0.05)
+    cmdWindow.SendKey('{} -t3'.format(scriptName) + '{Enter}', 0.05)
     notepadWindow.SetActive()
     notepadWindow.EditControl().Click()
     time.sleep(3)

@@ -55,7 +55,7 @@ button = window.ButtonControl(Name="OK")
 button.Click()
 ```
 
-Most old names such as `Click`, `SendKeys`, `ControlType`, `PatternId`, `PropertyId`, `WindowControl`, `ButtonControl`, and `EditControl` remain available from the top-level package. New code can also use the added helper APIs described below.
+Most names such as `Click`, `ControlType`, `PatternId`, `PropertyId`, `WindowControl`, `ButtonControl`, and `EditControl` remain available from the top-level package. Text input now uses `SendKey`. New code can also use the added helper APIs described below.
 
 ## What Changed in This Refactor
 
@@ -80,7 +80,7 @@ The original `winuia.py` remains as a compatibility aggregation layer while larg
 
 ### Modern Input Simulation
 
-- Mouse clicks, mouse button down/up, mouse wheel, single-key input, and `SendKeys` now use `SendInput` internally.
+- Mouse clicks, mouse button down/up, mouse wheel, single-key input, and `SendKey` now use `SendInput` internally.
 - Deprecated `mouse_event` and `keybd_event` names are still available as compatibility wrappers.
 - `SendInput` batches input events instead of sending them one by one.
 
@@ -103,7 +103,7 @@ control.Click(humanLike=True, duration=0.8, jitter=4)
 
 # Type with variable intervals. duration controls how long the mouse takes to
 # reach the control before typing. errorRate is optional and defaults to 0.
-control.SendKeys(
+control.SendKey(
     "hello from winuia",
     humanLike=True,
     duration=0.8,
@@ -280,10 +280,10 @@ Module-level helpers are also available:
 ```python
 tabs = auto.FindAll(window, auto.ControlType.TabItemControl)
 tabs = auto.find_control_num(window, auto.ControlType.TabItemControl)
-tab = auto.get_current_tab(window)
-auto.switch_to_tab_by_name(window, "Settings")
+tab = auto.GetCurrentTab(window)
+auto.SwitchToTabByName(window, "Settings")
 auto.SwitchToTabByUrl(window, "example.com")
-url = auto.get_current_url(window)
+url = auto.GetCurrentUrl(window)
 url = auto.GetTabUrl(tab, window=window)
 tab_urls = auto.GetAllTabUrls(window)
 ```
@@ -440,7 +440,7 @@ window = auto.NonUIAWindow(
 
 window.activate()
 window.click(120, 48)  # relative to the window's top-left corner
-window.send_keys("hello")
+window.send_key("hello")
 window.screenshot("window.png")
 
 match = window.find_image("save.png", confidence=0.9)
@@ -501,13 +501,13 @@ window = auto.WindowControl(
 )
 browser = auto.Browser(window)
 
-browser.navigate("https://example.com", timeout=30)
-print(browser.get_current_url())
-print(browser.get_current_tab().Name)
+browser.Navigate("https://example.com", timeout=30)
+print(browser.GetCurrentUrl())
+print(browser.GetCurrentTab().Name)
 
-browser.select_tab("Example Domain")
-browser.select_tab_by_url("example.com")
-for tab in browser.get_all_tab_urls():
+browser.SwitchToTabByName("Example Domain")
+browser.SwitchToTabByUrl("example.com")
+for tab in browser.GetAllTabUrls():
     print(tab["index"], tab["name"], tab["url"])
 ```
 
@@ -524,18 +524,18 @@ name, plus browser-standard history commands:
 chrome = auto.Chrome(title="Example Domain")
 edge = auto.Edge(title="Example Domain")
 
-chrome.back()
-chrome.forward()
-chrome.reload()
-document = chrome.get_current_document()
+chrome.Back()
+chrome.Forward()
+chrome.Reload()
+document = chrome.GetCurrentDocument()
 ```
 
 The factories raise `LookupError` when the requested executable is not running
-or no window title matches. `get_current_document()` prefers a visible
+or no window title matches. `GetCurrentDocument()` prefers a visible
 `DocumentControl`; renderer content requires `--force-renderer-accessibility`.
-When no browser history entry exists, `back()` and `forward()` return `False`
+When no browser history entry exists, `Back()` and `Forward()` return `False`
 after the default one-second `no_change_timeout` rather than waiting for the
-full navigation timeout. `reload()` waits for stable UIA state even when the
+full navigation timeout. `Reload()` waits for stable UIA state even when the
 URL does not change; use `wait=False` when only issuing the shortcut matters.
 
 The real browser integration test starts an isolated temporary profile and is
@@ -564,15 +564,15 @@ firefox = auto.Browser(firefox_window, profile=auto.FIREFOX_PROFILE)
 Extract UIA content from the active document:
 
 ```python
-links = browser.get_all_links()
+links = browser.GetAllLinks()
 for link in links:
     print(link.Name)
 
-text = browser.get_all_text()
+text = browser.GetAllText()
 print(text)
 ```
 
-`get_all_text()` prefers `TextPattern` and falls back to visible `TextControl`
+`GetAllText()` prefers `TextPattern` and falls back to visible `TextControl`
 names. Chromium may expose those controls through the window tree rather than
 as direct document children; the facade filters that fallback to controls with
 a `DocumentControl` ancestor. UIA text is not a DOM serialization and may omit
@@ -580,23 +580,23 @@ content that the browser accessibility provider does not expose.
 
 ### Browser Tabs and JavaScript Modes
 
-Use browser-standard shortcuts to create or close tabs. `new_tab(url)` opens a
-URL in the newly active tab. `close_tab()` closes the active tab by default,
+Use browser-standard shortcuts to create or close tabs. `NewTab(url)` opens a
+URL in the newly active tab. `CloseTab()` closes the active tab by default,
 closes one zero-based index, or closes every tab matching title and URL filters.
 
 ```python
-browser.new_tab()
-browser.new_tab("https://example.com")
-browser.close_tab()
-browser.close_tab(2)
-browser.close_tab(
+browser.NewTab()
+browser.NewTab("https://example.com")
+browser.CloseTab()
+browser.CloseTab(2)
+browser.CloseTab(
     "Example Domain",
     url="https://example.com/orders/42",
     exact=True,
 )
 ```
 
-For `close_tab()`, an integer `tab` is always treated as the tab index and
+For `CloseTab()`, an integer `tab` is always treated as the tab index and
 ignores `url`, so it closes only that tab. A non-empty string `tab` closes all
 title matches; add a non-empty `url` to require both values. Pass `tab=""`
 with a URL to close all URL matches. Matching tabs are closed in descending
@@ -607,7 +607,7 @@ For explicit page-side automation, the default JavaScript mode enters a
 `javascript:` URL through the address bar:
 
 ```python
-browser.execute_javascript("document.title = 'Ready'")
+browser.ExecuteJavascript("document.title = 'Ready'")
 ```
 
 Use `method="console"` when the script must be issued through DevTools. It
@@ -617,7 +617,7 @@ default; set `close_console=False` to leave it open. A Console that was already
 open before the call is never toggled or closed.
 
 ```python
-browser.execute_javascript(
+browser.ExecuteJavascript(
     "document.title = 'Ready'",
     method="console",
     close_console=True,
@@ -630,7 +630,7 @@ pasting until the user enters `allow pasting`; pass `allow_pasting=True` to
 attempt that input first:
 
 ```python
-browser.execute_javascript(
+browser.ExecuteJavascript(
     "document.title = 'Ready'",
     method="console",
     paste=True,
@@ -746,7 +746,7 @@ window = auto.WindowControl(ClassName='Chrome_WidgetWin_1', RegexName='.*Google 
 control = window.EditControl(RegexName='地址和搜索栏')
 control.Press_Hotkey("ctrl", "a")
 control.Press_Hotkey("backspace")
-control.SendKeys('https://pypi.org/project/winuia-auto/')
+control.SendKey('https://pypi.org/project/winuia-auto/')
 # control.Press_Hotkey("ctrl", "v")
 control.Press_Hotkey("enter")
 
@@ -884,12 +884,12 @@ ocr = auto.CreateRapidOCR(
 )
 ```
 
-Call `rapidOCR_img()` directly when the raw RapidOCR `result_json` is needed.
+Call `RapidOCR_img()` directly when the raw RapidOCR `result_json` is needed.
 Its `params` argument configures engine creation, while keyword arguments are
 passed to the recognition call:
 
 ```python
-result_json = auto.rapidOCR_img(
+result_json = auto.RapidOCR_img(
     "control.png",
     params={"Global.text_score": 0.8},
     use_cls=False,
@@ -973,6 +973,74 @@ def text_click():
 ```
 
 `OCRClickText()` screenshots the control through `Screenshot()` / `ToBitmap()`, runs RapidOCR, matches text, converts OCR image coordinates to screen coordinates, and clicks with `SafeClick()`. `center` is the OCR center inside the screenshot image; `screen_center` is `center` plus the screenshot's actual desktop offset, so it can be used for Windows screen clicks. `ocrArgs={...}` are passed to `RapidOCR(params=...)`, or create and reuse an OCR instance with `CreateRapidOCR(params=...)`. `predictArgs={...}` are passed to the RapidOCR recognition call, for example `use_cls`, `use_det`, `use_rec`, `text_score`, `box_thresh`, and `unclip_ratio`. OCR results are normalized to dictionaries with `text`, `score`, `box`, `center`, `screen_box`, and `screen_center`.
+
+#### Global and Per-call OCR Parameters
+
+`RAPID_OCR_DEFAULT_PARAMS` is the global baseline used by `CreateRapidOCR()`.
+Assigning a new dictionary changes the defaults for OCR instances created
+afterwards:
+
+```python
+RAPID_OCR_PARAMS = {
+    # Limit the detection image to 736 pixels to reduce text merging.
+    "Det.limit_side_len": 736,
+    "Det.limit_type": "max",
+
+    # Detection box preprocessing.
+    "Det.unclip_ratio": 1.3,
+    "Det.thresh": 0.3,
+    "Det.box_thresh": 0.5,
+    "Det.score_mode": "slow",
+
+    # Recognition and vertical-padding settings.
+    "Global.use_vertical_padding": True,
+    "Global.min_height": 20,
+    "Global.text_score": 0.5,
+    "Global.use_cls": False,
+    "Global.log_level": "warning",
+}
+
+# Global setting: applies to subsequently created OCR instances.
+auto.RAPID_OCR_DEFAULT_PARAMS = RAPID_OCR_PARAMS
+
+
+def identify_captcha(x=None, y=None, width=None, height=None):
+    """Find a captcha label, then recognize text from a nearby rectangle."""
+    root = auto.GetRootControl()
+
+    if x is not None and y is not None and width and height:
+        captcha_positions = root.OCRTextPositions(
+            "请输入验证码",
+            x=x,
+            y=y,
+            width=width,
+            height=height,
+        )
+    else:
+        captcha_positions = root.OCRTextPositions("请输入验证码")
+
+    if not captcha_positions:
+        print("Captcha label not found")
+        return
+
+    box = captcha_positions[0]["screen_box"]
+
+    # Per-call setting: overrides the global default only for this OCR engine.
+    matches = root.OCRTextPositions(
+        x=box[0] + 180,
+        y=box[1] - 30,
+        width=130,
+        height=65,
+        ocrArgs={"Det.limit_side_len": 500},
+    )
+    print("matches:", matches)
+```
+
+`ocrArgs` is a per-call engine initialization override: its values take
+precedence over `RAPID_OCR_DEFAULT_PARAMS` without changing the global defaults.
+If a pre-created `ocr` instance is passed explicitly, that instance keeps its
+own initialization settings. Recognition-time parameters such as `use_cls` or
+`text_score` belong in `predictArgs`, not `ocrArgs`.
 
 ### XPath Queries with `UIXPath`
 

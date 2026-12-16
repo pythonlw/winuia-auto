@@ -36,7 +36,7 @@ if __name__ == '__main__':
         time.sleep(1)
         notepad = auto.WindowControl(searchDepth=1, ClassName='Notepad')
         notepad.MoveWindow(i * 400, 0, 400, 300)
-        notepad.SendKeys('notepad {}'.format(i + 1))
+        notepad.SendKey('notepad {}'.format(i + 1))
     auto.SetConsoleTitle('Hide: Ctrl+1, Show: Ctrl+2, Exit: Ctrl+D')
     cmdWindow = auto.GetConsoleWindow()
     if cmdWindow:

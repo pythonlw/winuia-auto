@@ -9,7 +9,7 @@ from .winuia import (
     ControlType,
     GetClipboardText,
     GetProcesses,
-    SendKeys,
+    SendKey,
     SetClipboardText,
     WindowControl,
 )
@@ -222,7 +222,7 @@ class Browser:
             )
         return self.profile.address_bar_regex_names
 
-    def get_address_bar(self):
+    def GetAddressBar(self):
         """Return the current address-bar EditControl or raise LookupError."""
         if self._address_bar_regex_name:
             address_bar = self.window.EditControl(
@@ -256,9 +256,9 @@ class Browser:
             'Could not find a browser address bar for the {} profile.'.format(self.profile.name)
         )
 
-    def get_current_url(self) -> Optional[str]:
+    def GetCurrentUrl(self) -> Optional[str]:
         """Return the active tab URL using the existing window URL helper."""
-        self.get_address_bar()
+        self.GetAddressBar()
         if self._address_bar_regex_name:
             return self.window.GetCurrentUrl(
                 self._address_bar_regex_name,
@@ -271,19 +271,24 @@ class Browser:
             False,
         )
 
-    def get_tabs(self) -> List[Any]:
+    def GetTabs(self) -> List[Any]:
         """Return all tab items using the existing recursive tab lookup."""
         return self.window.FindAll(ControlType.TabItemControl, maxDepth=self.tab_max_depth)
 
-    def get_current_tab(self):
+    def GetCurrentTab(self):
         """Return the selected tab using the existing window helper."""
         return self.window.GetCurrentTab(self.tab_max_depth)
 
-    def select_tab(self, tab: Union[str, int], exact: bool = False,
+    def SwitchToTabByName(self, tab: Union[str, int], exact: bool = False,
                    wait_time: float = 0.3) -> bool:
-        """Select a tab by title or zero-based index."""
+        """
+        :param tab:  Select a tab by title or zero-based index.
+        :param exact:
+        :param wait_time:
+        :return:
+        """
         if isinstance(tab, int):
-            tabs = self.get_tabs()
+            tabs = self.GetTabs()
             if tab < 0 or tab >= len(tabs):
                 return False
             return self.window._SelectTabItem(tabs[tab], waitTime=wait_time)
@@ -297,13 +302,13 @@ class Browser:
             wait_time,
         )
 
-    def select_tab_by_url(self, url: str, exact: bool = False,
+    def SwitchToTabByUrl(self, url: str, exact: bool = False,
                           switch_interval: float = 0.3,
                           restore_on_fail: bool = True) -> bool:
         """Select a tab by URL using the existing window URL helper."""
         if not isinstance(url, str) or not url:
             raise ValueError('url must be a non-empty string.')
-        self.get_address_bar()
+        self.GetAddressBar()
         address_bar_name = self._address_bar_regex_name or self._address_bar_name
         use_regex = bool(self._address_bar_regex_name)
         return self.window.SwitchToTabByUrl(
@@ -317,10 +322,10 @@ class Browser:
             restore_on_fail,
         )
 
-    def get_all_tab_urls(self, switch_interval: float = 0.3,
+    def GetAllTabUrls(self, switch_interval: float = 0.3,
                          restore: bool = True):
         """Return all tab URLs using the existing window URL helper."""
-        self.get_address_bar()
+        self.GetAddressBar()
         address_bar_name = self._address_bar_regex_name or self._address_bar_name
         use_regex = bool(self._address_bar_regex_name)
         return self.window.GetAllTabUrls(
@@ -332,17 +337,17 @@ class Browser:
             restore,
         )
 
-    def new_tab(self, url: Optional[str] = None, wait: bool = True,
+    def NewTab(self, url: Optional[str] = None, wait: bool = True,
                 timeout: float = 30.0, interval: float = 0.2,
                 stable_samples: int = 3, input_interval: float = 0.01,
                 wait_time: float = 0.3) -> bool:
-        """Open a new browser tab and optionally navigate it to a URL."""
+        """Open a new browser tab and optionally Navigate it to a URL."""
         if url is not None and (not isinstance(url, str) or not url):
             raise ValueError('url must be a non-empty string when provided.')
         self.window.Press_Hotkey('ctrl', 't')
         time.sleep(wait_time)
         if url is not None:
-            return self.navigate(
+            return self.Navigate(
                 url,
                 wait=wait,
                 timeout=timeout,
@@ -352,12 +357,12 @@ class Browser:
             )
         return True
 
-    def close_tab(self, tab: Optional[Union[str, int]] = None,
+    def CloseTab(self, tab: Optional[Union[str, int]] = None,
                   url: Optional[str] = None, exact: bool = False,
                   wait_time: float = 0.3) -> bool:
         """Close one indexed tab, or every tab matching title and URL filters."""
         if isinstance(tab, int):
-            if not self.select_tab(tab, exact=exact, wait_time=wait_time):
+            if not self.SwitchToTabByName(tab, exact=exact, wait_time=wait_time):
                 return False
             return self._close_current_tab(wait_time)
         elif tab is not None and not isinstance(tab, str):
@@ -377,7 +382,7 @@ class Browser:
         if not indexes:
             return False
         for index in indexes:
-            if not self.select_tab(index, wait_time=wait_time):
+            if not self.SwitchToTabByName(index, wait_time=wait_time):
                 return False
             self._close_current_tab(wait_time)
         return True
@@ -398,7 +403,7 @@ class Browser:
     def _matching_tab_indexes(self, title: Optional[str], url: Optional[str],
                               exact: bool) -> List[int]:
         indexes = []
-        for item in self.get_all_tab_urls():
+        for item in self.GetAllTabUrls():
             if not self._tab_metadata_matches(item.get('name'), title, exact):
                 continue
             if not self._tab_metadata_matches(item.get('url'), url, exact):
@@ -406,7 +411,7 @@ class Browser:
             indexes.append(item['index'])
         return sorted(indexes, reverse=True)
 
-    def get_current_document(self):
+    def GetCurrentDocument(self):
         """Return the visible DocumentControl exposed by renderer accessibility."""
         visible_document = None
         fallback_document = None
@@ -456,33 +461,45 @@ class Browser:
             except Exception:
                 continue
         return False
-
+        
     def _find_document_controls(self, control_type: int, max_depth: Optional[int] = None,
                                 visible_only: bool = True) -> List[Any]:
-        document = self.get_current_document()
-        root = document or self.window
+        """
+        查找当前页面文档下的控件。
+
+        control_type: int, ControlType 中的值，例如 ControlType.HyperlinkControl。
+        max_depth: int, 搜索深度；None 时使用 self.document_max_depth。
+        visible_only: bool, 是否只返回未 offscreen 的控件。
+        Return List[Any]，元素为 Control 子类。
+        """
         search_depth = self.document_max_depth if max_depth is None else max_depth
-        controls = root.FindAll(
-            control_type,
-            maxDepth=search_depth,
-        )
+        # Chromium 有时只从 window 树暴露页面后代，需要额外深度兜底
+        fallback_depth = search_depth + 4
+        document = self.GetCurrentDocument()
+
+        # 情况一：拿不到 DocumentControl，直接从 window 深搜一次
+        if document is None:
+            controls = self.window.FindAll(control_type, maxDepth=fallback_depth)
+            if visible_only:
+                controls = [c for c in controls if self._is_visible_control(c)]
+            return controls
+
+        # 情况二：有 DocumentControl，先在它下面搜（范围小、速度快）
+        controls = document.FindAll(control_type, maxDepth=search_depth)
         if visible_only:
-            controls = [control for control in controls if self._is_visible_control(control)]
-        if controls or document is None:
+            controls = [c for c in controls if self._is_visible_control(c)]
+        if controls:
             return controls
 
-        # Chromium can expose page descendants only from the window tree even
-        # though those controls still retain a DocumentControl ancestor.
-        controls = [
-            control
-            for control in self.window.FindAll(control_type, maxDepth=search_depth + 4)
-            if self._has_document_ancestor(control)
-        ]
-        if not visible_only:
-            return controls
-        return [control for control in controls if self._is_visible_control(control)]
+        # 情况三：document 下没找到，退回 window 深搜，
+        #         但只保留确实挂在 DocumentControl 祖先下的控件，避免混入浏览器 UI
+        controls = [c for c in self.window.FindAll(control_type, maxDepth=fallback_depth)
+            if self._has_document_ancestor(c)]
+        if visible_only:
+            controls = [c for c in controls if self._is_visible_control(c)]
+        return controls
 
-    def get_all_links(self, max_depth: Optional[int] = None,
+    def GetAllLinks(self, max_depth: Optional[int] = None,
                       visible_only: bool = True) -> List[Any]:
         """Return hyperlink controls exposed below the current document."""
         return self._find_document_controls(
@@ -491,7 +508,7 @@ class Browser:
             visible_only=visible_only,
         )
 
-    def get_all_text(self, max_depth: Optional[int] = None,
+    def GetAllText(self, max_depth: Optional[int] = None,
                      visible_only: bool = True) -> str:
         """
         Return text exposed by the current document.
@@ -499,7 +516,7 @@ class Browser:
         TextPattern is preferred because it preserves the document's text
         sequence. The fallback joins visible TextControl names.
         """
-        document = self.get_current_document()
+        document = self.GetCurrentDocument()
         if document is not None:
             try:
                 text_pattern = document.GetTextPattern()
@@ -527,7 +544,7 @@ class Browser:
 
     def _capture_page_state(self) -> BrowserPageState:
         try:
-            url = self.get_current_url()
+            url = self.GetCurrentUrl()
         except (LookupError, AttributeError):
             url = None
         try:
@@ -535,12 +552,12 @@ class Browser:
         except Exception:
             title = ''
         try:
-            document_exists = self.get_current_document() is not None
+            document_exists = self.GetCurrentDocument() is not None
         except (AttributeError, LookupError):
             document_exists = False
         return BrowserPageState(url=url, title=title, document_exists=document_exists)
 
-    def wait_for_page_load(self, timeout: float = 30.0, interval: float = 0.2,
+    def WaitForPageLoad(self, timeout: float = 30.0, interval: float = 0.2,
                            stable_samples: int = 3,
                            previous_state: Optional[BrowserPageState] = None,
                            require_change: bool = True,
@@ -592,7 +609,7 @@ class Browser:
                 return False
             time.sleep(interval)
 
-    def navigate(self, url: str, wait: bool = True, timeout: float = 30.0,
+    def Navigate(self, url: str, wait: bool = True, timeout: float = 30.0,
                  interval: float = 0.2, stable_samples: int = 3,
                  input_interval: float = 0.01) -> bool:
         """Navigate the active tab through the browser address bar."""
@@ -600,14 +617,14 @@ class Browser:
             raise ValueError('url must be a non-empty string.')
 
         previous_state = self._capture_page_state()
-        address_bar = self.get_address_bar()
+        address_bar = self.GetAddressBar()
         address_bar.SetFocus()
         address_bar.Press_Hotkey('ctrl', 'a')
-        address_bar.SendKeys(url, interval=input_interval)
+        address_bar.SendKey(url, interval=input_interval)
         address_bar.Press_Hotkey('enter')
         if not wait:
             return True
-        return self.wait_for_page_load(
+        return self.WaitForPageLoad(
             timeout=timeout,
             interval=interval,
             stable_samples=stable_samples,
@@ -621,10 +638,10 @@ class Browser:
         if not script.lstrip().lower().startswith('javascript:'):
             javascript_url = 'javascript:' + script
 
-        address_bar = self.get_address_bar()
+        address_bar = self.GetAddressBar()
         address_bar.SetFocus()
         address_bar.Press_Hotkey('ctrl', 'a')
-        address_bar.SendKeys(javascript_url, interval=input_interval)
+        address_bar.SendKey(javascript_url, interval=input_interval)
         address_bar.Press_Hotkey('enter')
         return True
 
@@ -667,7 +684,7 @@ class Browser:
                 time.sleep(console_open_wait)
             self._focus_devtools_console()
             if not paste:
-                SendKeys(
+                SendKey(
                     self._escape_send_keys_text(script) + '{Enter}',
                     interval=input_interval,
                     waitTime=0,
@@ -677,18 +694,18 @@ class Browser:
             previous_clipboard = GetClipboardText()
             try:
                 if allow_pasting:
-                    SendKeys('allow pasting{Enter}', interval=input_interval, waitTime=0)
+                    SendKey('allow pasting{Enter}', interval=input_interval, waitTime=0)
                 if not SetClipboardText(script):
                     return False
-                SendKeys('{Ctrl}v{Enter}', waitTime=0)
+                SendKey('{Ctrl}v{Enter}', waitTime=0)
             finally:
                 SetClipboardText(previous_clipboard)
             return True
         finally:
             if close_console and console_opened_by_call:
-                SendKeys('{F12}', waitTime=0)
+                SendKey('{F12}', waitTime=0)
 
-    def execute_javascript(self, script: str, method: str = 'address_bar',
+    def ExecuteJavascript(self, script: str, method: str = 'address_bar',
                            input_interval: float = 0.01,
                            allow_pasting: bool = False,
                            close_console: bool = True,
@@ -733,7 +750,7 @@ class Browser:
         self.window.Press_Hotkey(*keys)
         if not wait:
             return True
-        return self.wait_for_page_load(
+        return self.WaitForPageLoad(
             timeout=timeout,
             interval=interval,
             stable_samples=stable_samples,
@@ -742,7 +759,7 @@ class Browser:
             no_change_timeout=no_change_timeout,
         )
 
-    def back(self, wait: bool = True, timeout: float = 30.0,
+    def Back(self, wait: bool = True, timeout: float = 30.0,
              interval: float = 0.2, stable_samples: int = 3,
              no_change_timeout: Optional[float] = 1.0) -> bool:
         """Navigate backward with the browser-standard Alt+Left shortcut."""
@@ -751,7 +768,7 @@ class Browser:
             True, no_change_timeout,
         )
 
-    def forward(self, wait: bool = True, timeout: float = 30.0,
+    def Forward(self, wait: bool = True, timeout: float = 30.0,
                 interval: float = 0.2, stable_samples: int = 3,
                 no_change_timeout: Optional[float] = 1.0) -> bool:
         """Navigate forward with the browser-standard Alt+Right shortcut."""
@@ -760,7 +777,7 @@ class Browser:
             True, no_change_timeout,
         )
 
-    def reload(self, wait: bool = True, timeout: float = 30.0,
+    def Reload(self, wait: bool = True, timeout: float = 30.0,
                interval: float = 0.2, stable_samples: int = 3) -> bool:
         """Reload the active tab and wait for stable UIA state."""
         return self._run_navigation_hotkey(
@@ -768,36 +785,16 @@ class Browser:
             False,
         )
 
-    def listen_focus_changed(self, callback: Any, auto_pump: bool = True):
+    def ListenFocusChanged(self, callback: Any, auto_pump: bool = True):
         """Return a context manager for focus changes while using this browser."""
         if self._event_hub is None:
             self._event_hub = EventHub(
                 _AutomationClient.instance().IUIAutomation,
                 autoPump=auto_pump,
             )
-        return self._event_hub.listen_focus_changed(callback)
+        return self._event_hub.ListenFocusChanged(callback)
 
-    def wait_page_load(self, *args, **kwargs) -> bool:
-        """AHK-compatible alias that dynamically delegates to wait_for_page_load."""
-        return self.wait_for_page_load(*args, **kwargs)
+    def WaitPageLoad(self, *args, **kwargs) -> bool:
+        """AHK-compatible alias that dynamically delegates to WaitForPageLoad."""
+        return self.WaitForPageLoad(*args, **kwargs)
 
-    GetAddressBar = get_address_bar
-    GetCurrentUrl = get_current_url
-    GetTabs = get_tabs
-    GetCurrentTab = get_current_tab
-    SelectTab = select_tab
-    SelectTabByUrl = select_tab_by_url
-    GetAllTabUrls = get_all_tab_urls
-    NewTab = new_tab
-    CloseTab = close_tab
-    GetCurrentDocument = get_current_document
-    GetAllLinks = get_all_links
-    GetAllText = get_all_text
-    WaitForPageLoad = wait_for_page_load
-    WaitPageLoad = wait_page_load
-    ListenFocusChanged = listen_focus_changed
-    Navigate = navigate
-    ExecuteJavascript = execute_javascript
-    Back = back
-    Forward = forward
-    Reload = reload

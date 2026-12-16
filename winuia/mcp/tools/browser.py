@@ -66,13 +66,13 @@ def _validate_http_url(url: str, allow_private: bool) -> str:
 
 
 def _browser_state(facade) -> dict:
-    url = facade.get_current_url()
+    url = facade.GetCurrentUrl()
     try:
         title = str(facade.window.Name or "")
     except Exception:
         title = ""
     try:
-        document = facade.get_current_document()
+        document = facade.GetCurrentDocument()
         document_exists = document is not None
     except Exception:
         document_exists = False
@@ -144,12 +144,12 @@ def register(mcp: FastMCP):
         """List browser tabs and URLs using winuia's existing UIA browser facade."""
         facade = _browser(browser, title)
         try:
-            tabs = _tab_rows(facade.get_all_tab_urls())
+            tabs = _tab_rows(facade.GetAllTabUrls())
         except Exception as exc:
-            return error_json(exc, current_url=facade.get_current_url())
+            return error_json(exc, current_url=facade.GetCurrentUrl())
         return bounded_json({
             "browser": browser,
-            "current_url": facade.get_current_url(),
+            "current_url": facade.GetCurrentUrl(),
             "count": len(tabs),
             "tabs": tabs,
         })
@@ -176,10 +176,10 @@ def register(mcp: FastMCP):
         if validation_error:
             return error_json(ValueError(validation_error), url=url)
         facade = _browser(browser, title)
-        loaded = facade.navigate(url, wait=wait, timeout=max(1.0, min(float(timeout), 120.0)))
+        loaded = facade.Navigate(url, wait=wait, timeout=max(1.0, min(float(timeout), 120.0)))
         return json.dumps({
             "ok": bool(loaded),
-            "url": facade.get_current_url(),
+            "url": facade.GetCurrentUrl(),
             "verified": bool(loaded),
         }, ensure_ascii=False)
 
@@ -190,11 +190,11 @@ def register(mcp: FastMCP):
                      timeout: float = 30.0) -> str:
         """Navigate backward and report the resulting URL when UIA exposes it."""
         facade = _browser(browser, title)
-        changed = bool(facade.back(wait=wait, timeout=max(0.1, min(float(timeout), 120.0))))
+        changed = bool(facade.Back(wait=wait, timeout=max(0.1, min(float(timeout), 120.0))))
         return json.dumps({
             "ok": changed,
             "verified": changed,
-            "url": facade.get_current_url(),
+            "url": facade.GetCurrentUrl(),
             "note": "A false result can mean there is no history entry or the page did not expose a stable change.",
         }, ensure_ascii=False)
 
@@ -205,11 +205,11 @@ def register(mcp: FastMCP):
                         timeout: float = 30.0) -> str:
         """Navigate forward and report the resulting URL when UIA exposes it."""
         facade = _browser(browser, title)
-        changed = bool(facade.forward(wait=wait, timeout=max(0.1, min(float(timeout), 120.0))))
+        changed = bool(facade.Forward(wait=wait, timeout=max(0.1, min(float(timeout), 120.0))))
         return json.dumps({
             "ok": changed,
             "verified": changed,
-            "url": facade.get_current_url(),
+            "url": facade.GetCurrentUrl(),
             "note": "A false result can mean there is no forward history or the page did not expose a stable change.",
         }, ensure_ascii=False)
 
@@ -220,11 +220,11 @@ def register(mcp: FastMCP):
                        timeout: float = 30.0) -> str:
         """Reload the active tab and wait for stable UIA state."""
         facade = _browser(browser, title)
-        loaded = bool(facade.reload(wait=wait, timeout=max(0.1, min(float(timeout), 120.0))))
+        loaded = bool(facade.Reload(wait=wait, timeout=max(0.1, min(float(timeout), 120.0))))
         return json.dumps({
             "ok": loaded,
             "verified": loaded,
-            "url": facade.get_current_url(),
+            "url": facade.GetCurrentUrl(),
         }, ensure_ascii=False)
 
     @mcp.tool()
@@ -236,15 +236,15 @@ def register(mcp: FastMCP):
         """Select a tab by URL, zero-based index, or title and return the active URL."""
         facade = _browser(browser, title)
         if url:
-            selected = bool(facade.select_tab_by_url(url, exact=exact))
+            selected = bool(facade.SwitchToTabByUrl(url, exact=exact))
         elif int(index) >= 0:
-            selected = bool(facade.select_tab(int(index)))
+            selected = bool(facade.SwitchToTabByName(int(index)))
         elif tab:
-            selected = bool(facade.select_tab(tab, exact=exact))
+            selected = bool(facade.SwitchToTabByName(tab, exact=exact))
         else:
             return error_json(ValueError("Provide tab, index >= 0, or url"))
         time.sleep(0.1)
-        current_url = facade.get_current_url()
+        current_url = facade.GetCurrentUrl()
         return json.dumps({
             "ok": selected,
             "verified": selected and bool(current_url),
@@ -263,15 +263,15 @@ def register(mcp: FastMCP):
             if validation_error:
                 return error_json(ValueError(validation_error), url=url)
         facade = _browser(browser, title)
-        opened = bool(facade.new_tab(
+        opened = bool(facade.NewTab(
             url or None,
             wait=wait,
             timeout=max(1.0, min(float(timeout), 120.0)),
         ))
         return json.dumps({
             "ok": opened,
-            "verified": opened and (not url or bool(facade.get_current_url())),
-            "url": facade.get_current_url(),
+            "verified": opened and (not url or bool(facade.GetCurrentUrl())),
+            "url": facade.GetCurrentUrl(),
         }, ensure_ascii=False)
 
     @mcp.tool()
@@ -290,11 +290,11 @@ def register(mcp: FastMCP):
                 "Closing tabs is consequential; pass confirm_close=true after confirming intent."))
         facade = _browser(browser, title)
         if int(index) >= 0:
-            closed = bool(facade.close_tab(int(index)))
+            closed = bool(facade.CloseTab(int(index)))
         elif tab or url:
-            closed = bool(facade.close_tab(tab or None, url=url or None, exact=exact))
+            closed = bool(facade.CloseTab(tab or None, url=url or None, exact=exact))
         else:
-            closed = bool(facade.close_tab())
+            closed = bool(facade.CloseTab())
         time.sleep(0.2)
         return json.dumps({
             "ok": closed,
@@ -308,10 +308,10 @@ def register(mcp: FastMCP):
         """Read visible text from the current browser document, capped to limit context."""
         limit = max(100, min(int(max_chars), 30000))
         facade = _browser(browser, title)
-        text = str(facade.get_all_text() or "")
+        text = str(facade.GetAllText() or "")
         truncated = len(text) > limit
         return json.dumps({
-            "url": facade.get_current_url(),
+            "url": facade.GetCurrentUrl(),
             "text": text[:limit],
             "truncated": truncated,
         }, ensure_ascii=False)
@@ -322,7 +322,7 @@ def register(mcp: FastMCP):
                       limit: int = 100) -> str:
         """List hyperlink controls exposed in the current document, including readable URLs."""
         facade = _browser(browser, title)
-        controls = facade.get_all_links() or []
+        controls = facade.GetAllLinks() or []
         limit = max(1, min(int(limit), 300))
         rows = []
         for control in controls[:limit]:
@@ -335,7 +335,7 @@ def register(mcp: FastMCP):
                 row["url"] = value
             rows.append(row)
         return bounded_json({
-            "url": facade.get_current_url(),
+            "url": facade.GetCurrentUrl(),
             "count": len(controls),
             "returned": len(rows),
             "truncated": len(controls) > limit,
@@ -363,7 +363,7 @@ def register(mcp: FastMCP):
         if not str(script).strip() or len(script) > 20000:
             return error_json(ValueError("script must be non-empty and at most 20000 characters"))
         facade = _browser(browser, title)
-        sent = bool(facade.execute_javascript(script, method=method))
+        sent = bool(facade.ExecuteJavascript(script, method=method))
         return json.dumps({
             "ok": sent,
             "method": method,

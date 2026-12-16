@@ -23,19 +23,32 @@ SetDpiAwareness()
 class UIXPath:
     """uiautomation XPath 查询引擎"""
 
-    def __init__(self, root: Optional[Control] = None, max_depth: Optional[int] = None, cache: bool = True):
+    def __init__(self, root: Optional[Control] = None, max_depth: Optional[int] = None,
+                 cache: bool = True, max_nodes: int = 50000):
         self.root_control = root or GetRootControl()
         self.max_depth = max_depth
+        self.max_nodes = max(1, int(max_nodes))
         self.cache_enabled = cache
         self._xml_root = None
         self._element_control_map: Dict[int, Control] = {}
         self._control_element_map: Dict[int, Any] = {}
+        self.last_scan_truncated = False
+        self._xml_scan_truncated = False
 
     # ==================== 对外查询 API ====================
 
     def find(self, xpath: str, refresh: bool = False) -> Optional[Control]:
-        """查找第一个控件"""
-        results = self.find_all(xpath, refresh=refresh)
+        """查找第一个控件；简单 XPath 命中后立即停止遍历。"""
+        xpath = xpath.strip()
+        if not xpath:
+            return None
+        self.last_scan_truncated = False
+        if self._is_simple_xpath(xpath):
+            try:
+                return next(self._iter_fast_matches(xpath, first_only=True), None)
+            except (ValueError, IndexError, re.error):
+                pass
+        results = self._full_xpath_find_all(xpath, refresh=refresh)
         return results[0] if results else None
 
     def find_first(self, xpath: str, refresh: bool = False) -> Optional[Control]:
@@ -47,6 +60,7 @@ class UIXPath:
         xpath = xpath.strip()
         if not xpath:
             return []
+        self.last_scan_truncated = False
         if self._is_simple_xpath(xpath):
             try:
                 return self._fast_find_all(xpath)
@@ -68,6 +82,8 @@ class UIXPath:
         self._xml_root = None
         self._element_control_map.clear()
         self._control_element_map.clear()
+        self._xml_scan_truncated = False
+        self.last_scan_truncated = False
 
     # ==================== 判断 XPath 类型 ====================
 
@@ -91,6 +107,8 @@ class UIXPath:
             path = path[2:]
         elif path.startswith("/"):
             path = path[1:]
+        if "//" in path:
+            return False
         try:
             parts = self._split_xpath(path)
             if not parts:
@@ -103,16 +121,11 @@ class UIXPath:
                 predicates = self._extract_predicates(tail)
                 if self._strip_predicates(tail):
                     return False
-                # 位置谓词具有顺序语义；仅在最后且最多一个时，快速实现才等价。
-                position_indexes = [i for i, pred in enumerate(predicates) if pred.strip().isdigit()]
-                if len(position_indexes) > 1 or (position_indexes and position_indexes[0] != len(predicates) - 1):
+                # 位置谓词依赖 XPath 上下文语义，统一交给 lxml。
+                if any(pred.strip().isdigit() for pred in predicates):
                     return False
                 for pred in predicates:
                     pred = pred.strip()
-                    if pred.isdigit():
-                        if int(pred) < 1:
-                            return False
-                        continue
                     literal = r"(?:'[^']*'|\"[^\"]*\")"
                     attr = r"@[A-Za-z_][A-Za-z0-9_.:-]*"
                     if re.fullmatch(attr + r"\s*=\s*" + literal, pred):
@@ -180,50 +193,76 @@ class UIXPath:
     # ==================== Fast XPath ====================
 
     def _fast_find_all(self, xpath: str) -> List[Control]:
-        """简单 XPath 使用 UIA Tree 直接查询"""
+        return list(self._iter_fast_matches(xpath, first_only=False))
+
+    def _iter_fast_matches(self, xpath: str, first_only: bool = False):
+        """惰性遍历简单 XPath；find 命中后停止，遍历受节点/深度限制。"""
         path = xpath.strip()
         descendant = False
-
         if path.startswith(".//"):
             descendant, path = True, path[3:]
         elif path.startswith("//"):
             descendant, path = True, path[2:]
         elif path.startswith("/"):
             path = path[1:]
-
         parts = self._split_xpath(path)
         if not parts:
-            return []
+            return
+        nodes = [self._parse_node(part) for part in parts]
+        visited = [0]
+        stop = [False]
 
-        current = [self.root_control]
+        def children(parent):
+            try:
+                return list(parent.GetChildren() or [])
+            except Exception:
+                return []
 
-        for index, part in enumerate(parts):
-            node = self._parse_node(part)
-            next_controls = []
-
-            for parent in current:
-                if descendant and index == 0:
-                    candidates = self._walk_descendants(parent)
-                else:
+        def walk_descendants(parent):
+            stack = [(item, 1) for item in reversed(children(parent))]
+            while stack and not stop[0]:
+                current, depth = stack.pop()
+                visited[0] += 1
+                if visited[0] > self.max_nodes:
+                    self.last_scan_truncated = True
+                    return
+                yield current
+                if self.max_depth is not None and depth >= self.max_depth:
                     try:
-                        candidates = parent.GetChildren()
+                        if current.GetChildren():
+                            self.last_scan_truncated = True
                     except Exception:
-                        candidates = []
+                        pass
+                    continue
+                for item in reversed(children(current)):
+                    stack.append((item, depth + 1))
 
-                matched = [child for child in candidates if self._match_control(child, node)]
+        def walk(parent, index, use_descendants=False):
+            if stop[0]:
+                return
+            candidates = walk_descendants(parent) if use_descendants else iter(children(parent))
+            for candidate in candidates:
+                if stop[0]:
+                    return
+                if not use_descendants:
+                    visited[0] += 1
+                    if visited[0] > self.max_nodes:
+                        self.last_scan_truncated = True
+                        return
+                if not self._match_control(candidate, nodes[index]):
+                    continue
+                if index == len(nodes) - 1:
+                    yield candidate
+                    if first_only:
+                        stop[0] = True
+                        return
+                else:
+                    for result in walk(candidate, index + 1, False):
+                        yield result
+                        if stop[0]:
+                            return
 
-                # XPath 索引从 1 开始，例如 [3]
-                if node["index"] is not None:
-                    n = node["index"]
-                    matched = [matched[n - 1]] if 1 <= n <= len(matched) else []
-
-                next_controls.extend(matched)
-
-            current = next_controls
-            if not current:
-                break
-
-        return current
+        yield from walk(self.root_control, 0, descendant)
 
     # ==================== XPath 路径解析 ====================
 
@@ -457,24 +496,33 @@ class UIXPath:
     # ==================== UIA Tree 遍历 ====================
 
     def _walk_descendants(self, control: Control) -> List[Control]:
-        """遍历控件的所有后代节点"""
-        result, stack = [], []
-
+        """兼容旧内部接口；遍历受 max_depth/max_nodes 限制。"""
+        result = []
         try:
-            stack.extend(reversed(control.GetChildren()))
+            stack = [(item, 1) for item in reversed(list(control.GetChildren() or []))]
         except Exception:
             return result
-
+        count = 0
         while stack:
-            current = stack.pop()
+            current, depth = stack.pop()
+            count += 1
+            if count > self.max_nodes:
+                self.last_scan_truncated = True
+                break
             result.append(current)
-
-            try:
-                children = current.GetChildren()
-                stack.extend(reversed(children))
-            except Exception:
+            if self.max_depth is not None and depth >= self.max_depth:
+                try:
+                    if current.GetChildren():
+                        self.last_scan_truncated = True
+                except Exception:
+                    pass
                 continue
-
+            try:
+                kids = list(current.GetChildren() or [])
+            except Exception:
+                kids = []
+            for child in reversed(kids):
+                stack.append((child, depth + 1))
         return result
 
     # ==================== Full XPath ====================
@@ -508,6 +556,7 @@ class UIXPath:
     def _build_xml_tree(self, force_rebuild: bool = False):
         """构建 UIA → XML 树，复杂 XPath 使用"""
         if self.cache_enabled and not force_rebuild and self._xml_root is not None:
+            self.last_scan_truncated = self._xml_scan_truncated
             return self._xml_root
 
         if etree is None:
@@ -515,8 +564,17 @@ class UIXPath:
 
         self._element_control_map.clear()
         self._control_element_map.clear()
+        self.last_scan_truncated = False
+        node_counter = [0]
 
         def build(control: Control, depth: int = 0):
+            node_counter[0] += 1
+            if node_counter[0] > self.max_nodes:
+                self.last_scan_truncated = True
+                return None
+            if self.max_depth is not None and depth > self.max_depth:
+                self.last_scan_truncated = True
+                return None
             control_type = getattr(control, "ControlTypeName", "") or "UnknownControl"
             tag = control_type[:-7] if control_type.endswith("Control") else control_type
             tag = re.sub(r"[^A-Za-z0-9_.-]", "_", tag) or "Unknown"
@@ -558,14 +616,20 @@ class UIXPath:
                 children = []
 
             for child in children:
+                if node_counter[0] >= self.max_nodes:
+                    self.last_scan_truncated = True
+                    break
                 try:
-                    element.append(build(child, depth + 1))
+                    child_element = build(child, depth + 1)
+                    if child_element is not None:
+                        element.append(child_element)
                 except Exception:
                     continue
 
             return element
 
         self._xml_root = build(self.root_control)
+        self._xml_scan_truncated = self.last_scan_truncated
         return self._xml_root
 
     @staticmethod
@@ -592,6 +656,23 @@ class UIXPath:
         xml = self.dump_xml(pretty=True, refresh=refresh)
         with open(filepath, "w", encoding="utf-8") as f:
             f.write(xml)
+
+    @staticmethod
+    def _xpath_literal(value: str) -> str:
+        """生成合法 XPath 1.0 字符串字面量，兼容单双引号。"""
+        value = str(value)
+        if "'" not in value:
+            return "'" + value + "'"
+        if '"' not in value:
+            return '"' + value + '"'
+        args = []
+        pieces = value.split("'")
+        for i, piece in enumerate(pieces):
+            if piece:
+                args.append("'" + piece + "'")
+            if i < len(pieces) - 1:
+                args.append('"\'"')
+        return "concat(" + ", ".join(args) + ")"
 
     def get_xpath(self, control: Control, mode: str = "short", max_depth: int = 10) -> str:
         """根据 Control 自动生成 XPath"""
@@ -623,14 +704,11 @@ class UIXPath:
                 class_name = ""
 
             if aid:
-                return f"{ctype}[@AutomationId='{aid}']"
+                return f"{ctype}[@AutomationId={self._xpath_literal(aid)}]"
             if name:
-                clean_name = name[:15].replace("'", "").replace('"', "")
-                if len(name) > 15:
-                    return f"{ctype}[contains(@Name, '{clean_name}')]"
-                return f"{ctype}[@Name='{clean_name}']"
+                return f"{ctype}[@Name={self._xpath_literal(name)}]"
             if class_name:
-                return f"{ctype}[@ClassName='{class_name}']"
+                return f"{ctype}[@ClassName={self._xpath_literal(class_name)}]"
 
             return ctype
 
@@ -673,14 +751,16 @@ class UIXPath:
 # 全局便捷函数
 # ============================================================
 
-def find_by_xpath(xpath: str, root: Optional[Control] = None, max_depth: Optional[int] = None, refresh: bool = False) -> Optional[Control]:
+def find_by_xpath(xpath: str, root: Optional[Control] = None, max_depth: Optional[int] = None,
+                  refresh: bool = False, max_nodes: int = 50000) -> Optional[Control]:
     """使用 XPath 查找第一个控件"""
-    return UIXPath(root=root, max_depth=max_depth).find(xpath, refresh=refresh)
+    return UIXPath(root=root, max_depth=max_depth, max_nodes=max_nodes).find(xpath, refresh=refresh)
 
 
-def find_all_by_xpath(xpath: str, root: Optional[Control] = None, max_depth: Optional[int] = None, refresh: bool = False) -> List[Control]:
+def find_all_by_xpath(xpath: str, root: Optional[Control] = None, max_depth: Optional[int] = None,
+                      refresh: bool = False, max_nodes: int = 50000) -> List[Control]:
     """使用 XPath 查找所有控件"""
-    return UIXPath(root=root, max_depth=max_depth).find_all(xpath, refresh=refresh)
+    return UIXPath(root=root, max_depth=max_depth, max_nodes=max_nodes).find_all(xpath, refresh=refresh)
 
 
 def xpath_exists(xpath: str, root: Optional[Control] = None) -> bool:

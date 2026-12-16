@@ -186,11 +186,11 @@ class HumanLikeApiTest(unittest.TestCase):
                 clicks.append(kwargs)
 
             def SetFocus(self):
-                raise AssertionError('human-like SendKeys should focus by click')
+                raise AssertionError('human-like SendKey should focus by click')
 
-        self._patch('SendKeys', lambda text, interval=0.01, waitTime=auto.OPERATION_WAIT_TIME, charMode=True, debug=False, humanLike=None, intervalRange=None, errorRate=0.0: sent.append((text, humanLike)))
+        self._patch('SendKey', lambda text, interval=0.01, waitTime=auto.OPERATION_WAIT_TIME, charMode=True, debug=False, humanLike=None, intervalRange=None, errorRate=0.0: sent.append((text, humanLike)))
 
-        FakeControl().SendKeys('abc', humanLike=True, duration=0.75)
+        FakeControl().SendKey('abc', humanLike=True, duration=0.75)
 
         self.assertEqual(clicks[0]['duration'], 0.75)
         self.assertEqual(sent, [('abc', True)])
@@ -203,7 +203,7 @@ class HumanLikeApiTest(unittest.TestCase):
         auto.time.sleep = lambda seconds: sleeps.append(seconds)
         self._patch_random('uniform', lambda left, right: (left + right) / 2)
 
-        auto.SendKeys('ab', waitTime=0, humanLike=True, intervalRange=(0.2, 0.4))
+        auto.SendKey('ab', waitTime=0, humanLike=True, intervalRange=(0.2, 0.4))
 
         self.assertEqual(sent_chars, ['a', 'b'])
         self.assertIn(0.30000000000000004, sleeps)

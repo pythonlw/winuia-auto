@@ -330,11 +330,11 @@ class NonUIAWindowApiTest(unittest.TestCase):
 
         with mock.patch('winuia.non_uia_window.auto.ActivateNativeWindow',
                         side_effect=lambda hwnd, waitTime: calls.append(('activate', hwnd, waitTime)) or True), \
-                mock.patch('winuia.non_uia_window.auto.SendKeys',
+                mock.patch('winuia.non_uia_window.auto.SendKey',
                            side_effect=lambda text, **kwargs: calls.append(('keys', text, kwargs))), \
                 mock.patch('winuia.non_uia_window.auto.Press_Hotkey',
                            side_effect=lambda *keys: calls.append(('hotkey', keys))):
-            window.send_keys('hello', waitTime=0)
+            window.send_key('hello', waitTime=0)
             window.press_hotkey('ctrl', 's', waitTime=0)
 
         self.assertEqual(calls[0], ('activate', 101, 0))

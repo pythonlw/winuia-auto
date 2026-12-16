@@ -51,7 +51,7 @@ def main():
     qqWindow.SetActive()
     #确保群里第一个成员可见在最上面
     list.Click()
-    list.SendKeys('{Home}', waitTime = 1)
+    list.SendKey('{Home}', waitTime = 1)
     for listItem in allListItems:
         if listItem.ControlType == auto.ControlType.ListItemControl:
             if auto.IsKeyPressed(auto.Keys.VK_F10):
@@ -73,7 +73,7 @@ def main():
             auto.Logger.WriteLine(listItem.Name, auto.ConsoleColor.Green)
             auto.Logger.WriteLine(GetPersonDetail())
             listItem.Click()
-            auto.SendKeys('{Down}')
+            auto.SendKey('{Down}')
 
 if __name__ == '__main__':
     main()

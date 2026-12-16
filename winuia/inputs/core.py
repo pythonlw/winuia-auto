@@ -5,6 +5,11 @@ import ctypes
 from ..enums import InputType, KeyboardEventFlag, MouseEventFlag, Keys
 from ..structures import HARDWAREINPUT, INPUT, KEYBDINPUT, MOUSEINPUT, _INPUTUnion
 
+# 本包自用的 user32 实例：开启 last-error 保护，并对 SendInput 做类型检查
+_user32 = ctypes.WinDLL('user32', use_last_error=True)
+_user32.SendInput.argtypes = (ctypes.c_uint, ctypes.POINTER(INPUT), ctypes.c_int)
+_user32.SendInput.restype = ctypes.c_uint
+
 def _CreateInput(structure) -> INPUT:
     """
     Create Win32 struct `INPUT` for `SendInput`.
@@ -38,15 +43,15 @@ def SendInput(*inputs) -> int:
     SendInput from Win32.
     input: `INPUT`.
     Return int, the number of events that it successfully inserted into the keyboard or mouse input stream.
-                If the function returns zero, the input was already blocked by another thread.
+    If the function returns zero, the input was already blocked by another thread.
     """
     if not inputs:
         return 0
     nInputs = len(inputs)
     LPINPUT = INPUT * nInputs
     pInputs = LPINPUT(*inputs)
-    cbSize = ctypes.c_int(ctypes.sizeof(INPUT))
-    return ctypes.windll.user32.SendInput(nInputs, ctypes.byref(pInputs), cbSize)
+    return _user32.SendInput(nInputs, pInputs, ctypes.sizeof(INPUT))
+
 
 _SCKeys = {
     Keys.VK_LSHIFT: 0x02A,

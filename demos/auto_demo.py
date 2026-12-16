@@ -149,7 +149,7 @@ def  hotkey_Helper():
     control = window.EditControl(RegexName='地址和搜索栏')
     control.Press_Hotkey("ctrl", "a")
     control.Press_Hotkey("backspace")
-    control.SendKeys('https://pypi.org/project/winuia-auto/')
+    control.SendKey('https://pypi.org/project/winuia-auto/')
     # control.Press_Hotkey("ctrl", "v")
     control.Press_Hotkey("enter")
 

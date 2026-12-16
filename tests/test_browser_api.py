@@ -31,7 +31,7 @@ class FakeAddressBar:
             self.window.current_url = self.typed_text
             self.window.Name = 'Loaded {}'.format(self.typed_text)
 
-    def SendKeys(self, text, **kwargs):
+    def SendKey(self, text, **kwargs):
         self.typed_text = text
 
 
@@ -220,14 +220,14 @@ class BrowserApiTest(unittest.TestCase):
         window = FakeWindow()
         browser = Browser(window)
 
-        self.assertEqual(browser.get_current_url(), 'https://old.example')
+        self.assertEqual(browser.GetCurrentUrl(), 'https://old.example')
         self.assertIn((10, 'Address and search bar'), window.address_names)
 
     def test_navigate_types_url_and_waits_until_state_is_stable(self):
         window = FakeWindow()
         browser = Browser(window)
 
-        result = browser.navigate(
+        result = browser.Navigate(
             'https://example.com',
             timeout=0.1,
             interval=0,
@@ -242,17 +242,17 @@ class BrowserApiTest(unittest.TestCase):
     def test_wait_for_page_load_does_not_succeed_without_a_change_signal(self):
         browser = Browser(FakeWindow())
 
-        self.assertFalse(browser.wait_for_page_load(timeout=0, interval=0, stable_samples=1))
+        self.assertFalse(browser.WaitForPageLoad(timeout=0, interval=0, stable_samples=1))
 
     def test_tab_helpers_delegate_to_existing_window_helpers(self):
         window = FakeWindow()
         browser = Browser(window)
 
-        self.assertEqual(browser.get_tabs(), window.tabs)
-        self.assertIs(browser.get_current_tab(), window.current_tab)
-        self.assertTrue(browser.select_tab('Example', exact=True))
-        self.assertTrue(browser.select_tab_by_url('example.com'))
-        self.assertEqual(browser.get_all_tab_urls()[0]['url'], window.current_url)
+        self.assertEqual(browser.GetTabs(), window.tabs)
+        self.assertIs(browser.GetCurrentTab(), window.current_tab)
+        self.assertTrue(browser.SwitchToTabByName('Example', exact=True))
+        self.assertTrue(browser.SwitchToTabByUrl('example.com'))
+        self.assertEqual(browser.GetAllTabUrls()[0]['url'], window.current_url)
         self.assertEqual(window.selected_by_name[0][0], 'Example')
         self.assertEqual(window.selected_by_url[0][0], 'example.com')
 
@@ -270,8 +270,8 @@ class BrowserApiTest(unittest.TestCase):
             console_hotkey=('ctrl', 'shift', 'j'),
         ))
 
-    def test_browser_api_is_released_as_version_0_2_0(self):
-        self.assertEqual(auto.VERSION, '0.2.0')
+    def test_browser_api_is_released_as_version_0_2_5(self):
+        self.assertEqual(auto.VERSION, '0.2.5')
 
     def test_chrome_and_edge_factories_request_the_expected_executable(self):
         window = FakeWindow()
@@ -292,15 +292,15 @@ class BrowserApiTest(unittest.TestCase):
         window.document = hidden
         window.document_controls = [hidden, visible]
 
-        self.assertIs(Browser(window).get_current_document(), visible)
+        self.assertIs(Browser(window).GetCurrentDocument(), visible)
 
     def test_browser_navigation_actions_use_cross_language_hotkeys(self):
         window = FakeWindow()
         browser = Browser(window)
 
-        self.assertTrue(browser.back(wait=False))
-        self.assertTrue(browser.forward(wait=False))
-        self.assertTrue(browser.reload(wait=False))
+        self.assertTrue(browser.Back(wait=False))
+        self.assertTrue(browser.Forward(wait=False))
+        self.assertTrue(browser.Reload(wait=False))
         self.assertEqual(
             window.browser_hotkeys,
             [('alt', 'left'), ('alt', 'right'), ('ctrl', 'r')],
@@ -309,7 +309,7 @@ class BrowserApiTest(unittest.TestCase):
     def test_new_tab_issues_ctrl_t(self):
         window = FakeWindow()
 
-        self.assertTrue(Browser(window).new_tab(wait_time=0))
+        self.assertTrue(Browser(window).NewTab(wait_time=0))
         self.assertEqual(window.browser_hotkeys, [('ctrl', 't')])
 
     def test_new_tab_can_navigate_the_newly_active_tab(self):
@@ -317,7 +317,7 @@ class BrowserApiTest(unittest.TestCase):
         browser = Browser(window)
 
         self.assertTrue(
-            browser.new_tab(
+            browser.NewTab(
                 'https://example.com',
                 wait_time=0,
                 timeout=0.1,
@@ -331,7 +331,7 @@ class BrowserApiTest(unittest.TestCase):
     def test_close_tab_closes_all_tabs_matching_title(self):
         window = FakeWindow()
 
-        self.assertTrue(Browser(window).close_tab('Example Domain', exact=True, wait_time=0))
+        self.assertTrue(Browser(window).CloseTab('Example Domain', exact=True, wait_time=0))
         self.assertEqual(window.selected_by_index, [3, 2, 1])
         self.assertEqual(
             window.browser_hotkeys,
@@ -342,7 +342,7 @@ class BrowserApiTest(unittest.TestCase):
         window = FakeWindow()
 
         self.assertTrue(
-            Browser(window).close_tab(
+            Browser(window).CloseTab(
                 'Example Domain',
                 url='https://example.com/two',
                 exact=True,
@@ -356,7 +356,7 @@ class BrowserApiTest(unittest.TestCase):
         window = FakeWindow()
 
         self.assertTrue(
-            Browser(window).close_tab(
+            Browser(window).CloseTab(
                 2,
                 url='https://ignored.example',
                 exact=True,
@@ -370,7 +370,7 @@ class BrowserApiTest(unittest.TestCase):
         window = FakeWindow()
 
         self.assertTrue(
-            Browser(window).close_tab(
+            Browser(window).CloseTab(
                 '',
                 url='https://example.com/two',
                 exact=True,
@@ -385,13 +385,13 @@ class BrowserApiTest(unittest.TestCase):
 
     def test_close_tab_empty_title_and_url_raises_a_clear_error(self):
         with self.assertRaisesRegex(ValueError, 'at least one'):
-            Browser(FakeWindow()).close_tab('', url='', wait_time=0)
+            Browser(FakeWindow()).CloseTab('', url='', wait_time=0)
 
     def test_forward_returns_false_after_a_bounded_no_change_wait(self):
         browser = Browser(FakeWindow())
 
         self.assertFalse(
-            browser.forward(
+            browser.Forward(
                 timeout=1,
                 interval=0,
                 stable_samples=1,
@@ -403,7 +403,7 @@ class BrowserApiTest(unittest.TestCase):
         browser = Browser(FakeWindow())
 
         self.assertTrue(
-            browser.reload(
+            browser.Reload(
                 timeout=1,
                 interval=0,
                 stable_samples=1,
@@ -418,7 +418,7 @@ class BrowserApiTest(unittest.TestCase):
         window = FakeWindow(class_name='MozillaWindowClass')
         browser = Browser(window, profile=browser_module.FIREFOX_PROFILE)
 
-        self.assertEqual(browser.get_current_url(), 'https://old.example')
+        self.assertEqual(browser.GetCurrentUrl(), 'https://old.example')
         self.assertTrue(window.address_regex_names)
 
     def test_get_all_links_uses_current_document_and_filters_offscreen_controls(self):
@@ -427,13 +427,13 @@ class BrowserApiTest(unittest.TestCase):
         hidden_link = FakeContentControl('Hidden link', is_offscreen=True)
         window.document.links = [visible_link, hidden_link]
 
-        self.assertEqual(Browser(window).get_all_links(), [visible_link])
+        self.assertEqual(Browser(window).GetAllLinks(), [visible_link])
 
     def test_get_all_text_prefers_document_text_pattern(self):
         window = FakeWindow()
         window.document.text = 'First\nSecond'
 
-        self.assertEqual(Browser(window).get_all_text(), 'First\nSecond')
+        self.assertEqual(Browser(window).GetAllText(), 'First\nSecond')
 
     def test_get_all_text_falls_back_to_visible_text_control_names(self):
         window = FakeWindow()
@@ -444,7 +444,7 @@ class BrowserApiTest(unittest.TestCase):
             FakeContentControl('First'),
         ]
 
-        self.assertEqual(Browser(window).get_all_text(), 'First\nSecond')
+        self.assertEqual(Browser(window).GetAllText(), 'First\nSecond')
 
     def test_get_all_links_falls_back_to_window_controls_with_document_ancestors(self):
         window = FakeWindow()
@@ -452,7 +452,7 @@ class BrowserApiTest(unittest.TestCase):
         browser_link = FakeContentControl('Browser link', parent=FakeContainer())
         window.window_links = [page_link, browser_link]
 
-        self.assertEqual(Browser(window).get_all_links(), [page_link])
+        self.assertEqual(Browser(window).GetAllLinks(), [page_link])
 
     def test_get_all_text_falls_back_to_window_controls_with_document_ancestors(self):
         window = FakeWindow()
@@ -460,13 +460,13 @@ class BrowserApiTest(unittest.TestCase):
         browser_text = FakeContentControl('Browser text', parent=FakeContainer())
         window.window_text_controls = [page_text, browser_text]
 
-        self.assertEqual(Browser(window).get_all_text(), 'Page text')
+        self.assertEqual(Browser(window).GetAllText(), 'Page text')
 
     def test_execute_javascript_types_a_javascript_url_without_waiting_for_navigation(self):
         window = FakeWindow()
         browser = Browser(window)
 
-        self.assertTrue(browser.execute_javascript('document.title = "Ready"'))
+        self.assertTrue(browser.ExecuteJavascript('document.title = "Ready"'))
         self.assertTrue(window.address_bar.focused)
         self.assertEqual(window.address_bar.typed_text, 'javascript:document.title = "Ready"')
         self.assertEqual(window.address_bar.keys, [('ctrl', 'a'), ('enter',)])
@@ -476,11 +476,11 @@ class BrowserApiTest(unittest.TestCase):
         browser = Browser(window)
         with mock.patch.object(browser_module, 'GetClipboardText', return_value='before') as get_clipboard, \
                 mock.patch.object(browser_module, 'SetClipboardText', return_value=True) as set_clipboard, \
-                mock.patch.object(browser_module, 'SendKeys') as send_keys, \
+                mock.patch.object(browser_module, 'SendKey') as send_keys, \
                 mock.patch.object(browser, '_focus_devtools_console') as focus_console, \
                 mock.patch.object(browser_module.time, 'sleep') as sleep:
             self.assertTrue(
-                browser.execute_javascript(
+                browser.ExecuteJavascript(
                     'document.title = "Ready"',
                     method='console',
                     allow_pasting=True,
@@ -512,10 +512,10 @@ class BrowserApiTest(unittest.TestCase):
         window = FakeWindow()
         browser = Browser(window)
         with mock.patch.object(browser, '_focus_devtools_console') as focus_console, \
-                mock.patch.object(browser_module, 'SendKeys') as send_keys, \
+                mock.patch.object(browser_module, 'SendKey') as send_keys, \
                 mock.patch.object(browser_module.time, 'sleep') as sleep:
             self.assertTrue(
-                browser.execute_javascript(
+                browser.ExecuteJavascript(
                     'document.title = "Ready"',
                     method='console',
                 )
@@ -536,11 +536,11 @@ class BrowserApiTest(unittest.TestCase):
         browser = Browser(window)
         with mock.patch.object(browser_module, 'GetClipboardText', return_value='before'), \
                 mock.patch.object(browser_module, 'SetClipboardText', return_value=True), \
-                mock.patch.object(browser_module, 'SendKeys') as send_keys, \
+                mock.patch.object(browser_module, 'SendKey') as send_keys, \
                 mock.patch.object(browser, '_focus_devtools_console'), \
                 mock.patch.object(browser_module.time, 'sleep'):
             self.assertTrue(
-                browser.execute_javascript(
+                browser.ExecuteJavascript(
                     'document.title = "Ready"',
                     method='console',
                     close_console=False,
@@ -555,10 +555,10 @@ class BrowserApiTest(unittest.TestCase):
         window.console_prompt.exists = True
         browser = Browser(window)
         with mock.patch.object(browser, '_focus_devtools_console') as focus_console, \
-                mock.patch.object(browser_module, 'SendKeys') as send_keys, \
+                mock.patch.object(browser_module, 'SendKey') as send_keys, \
                 mock.patch.object(browser_module.time, 'sleep') as sleep:
             self.assertTrue(
-                browser.execute_javascript(
+                browser.ExecuteJavascript(
                     'console.log("hello")',
                     method='console',
                 )
@@ -592,7 +592,7 @@ class BrowserApiTest(unittest.TestCase):
     def test_wait_page_load_aliases_wait_for_page_load(self):
         browser = Browser(FakeWindow())
 
-        with mock.patch.object(browser, 'wait_for_page_load', return_value=True) as wait:
+        with mock.patch.object(browser, 'WaitForPageLoad', return_value=True) as wait:
             self.assertTrue(browser.WaitPageLoad(timeout=2))
 
         wait.assert_called_once_with(timeout=2)

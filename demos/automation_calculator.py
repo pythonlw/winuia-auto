@@ -36,7 +36,7 @@ def Calc(window, btns, expression):
         auto.Logger.Write(char, writeToFile=False)
         btns[char].Click(waitTime=0.05)
     time.sleep(0.1)
-    window.SendKeys('{Ctrl}c', waitTime=0.1)
+    window.SendKey('{Ctrl}c', waitTime=0.1)
     result = auto.GetClipboardText()
     auto.Logger.WriteLine(result, auto.ConsoleColor.Cyan, writeToFile=False)
     time.sleep(1)
@@ -53,7 +53,7 @@ def CalcOnXP():
     process = mp.Process(target=GifProcess, args=(stopEvent, calcWindow.NativeWindowHandle))
     process.start()
     time.sleep(0.1)
-    calcWindow.SendKeys('{Alt}vs', 0.5)
+    calcWindow.SendKey('{Alt}vs', 0.5)
     clearBtn = calcWindow.ButtonControl(Name='CE')
     clearBtn.Click()
     if 0:
@@ -107,7 +107,7 @@ def CalcOnWindows7And8():
     process = mp.Process(target=GifProcess, args=(stopEvent, calcWindow.NativeWindowHandle))
     process.start()
     time.sleep(0.1)
-    calcWindow.SendKeys('{Alt}2')
+    calcWindow.SendKey('{Alt}2')
     clearBtn = calcWindow.ButtonControl(foundIndex=8, Depth=3)  # test foundIndex and Depth, the 8th button is clear
     if clearBtn.Exists() and clearBtn.AutomationId == '82':
         clearBtn.Click()

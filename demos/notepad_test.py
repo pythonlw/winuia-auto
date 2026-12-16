@@ -29,7 +29,7 @@ def test():
         # or the control doesn't have a implementation for the pattern method(I have no solution for this)
         pass
     edit.Click() # this step is optional, but some edits may need it
-    edit.SendKeys('{Ctrl}{End}{Enter}World')
+    edit.SendKey('{Ctrl}{End}{Enter}World')
     print('current text:', edit.GetValuePattern().Value)
     notepadWindow.CaptureToImage('notepad.png')
     notepadWindow.MenuBarControl(searchDepth=1).CaptureToImage('notepad_menubar.png')
@@ -54,7 +54,7 @@ def test():
     notepadWindow.ButtonControl(searchDepth=2, Compare=lambda c, d: c.Name in ['Close', '关闭']).Click()
     # then notepad will popup a window askes you to save or not, press hotkey alt+n not to save
     notepadWindow.WindowControl(searchDepth=1).CaptureToImage('notepad_save.png')
-    auto.SendKeys('{Alt}n')
+    auto.SendKey('{Alt}n')
 
 if __name__ == '__main__':
     test()

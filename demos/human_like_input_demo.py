@@ -34,15 +34,15 @@ def main():
     edit = window.EditControl()
 
     edit.Click(humanLike=True, curveFunc=slight_curve, duration=0.8, jitter=4, waitTime=0.2)
-    edit.SendKeys(
+    edit.SendKey(
         'Human-like input demo from winuia 0.0.5{Enter}',
         humanLike=True,
         duration=0.6,
         intervalRange=(0.05, 0.16),
         errorRate=0.0,
     )
-    edit.SendKeys(
-        'MoveTo, Click, SendKeys, and WheelDown now accept humanLike=True.{Enter}',
+    edit.SendKey(
+        'MoveTo, Click, SendKey, and WheelDown now accept humanLike=True.{Enter}',
         humanLike=True,
         duration=0.6,
         intervalRange=(0.04, 0.14),
@@ -51,7 +51,7 @@ def main():
 
     time.sleep(1)
     window.GetWindowPattern().Close()
-    auto.SendKeys('{Alt}n', waitTime=0.5)
+    auto.SendKey('{Alt}n', waitTime=0.5)
 
 
 if __name__ == '__main__':

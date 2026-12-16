@@ -59,7 +59,7 @@ class RapidOCRApiTest(unittest.TestCase):
         engine = FakeRapidOCR(result_json)
 
         with mock.patch.object(auto, 'CreateRapidOCR', return_value=engine, create=True) as create:
-            result = auto.rapidOCR_img(
+            result = auto.RapidOCR_img(
                 'window.png',
                 params={'Global.text_score': 0.8},
                 use_cls=False,
@@ -83,7 +83,7 @@ class RapidOCRApiTest(unittest.TestCase):
         ]
 
         with mock.patch.object(auto.os.path, 'isfile', return_value=True), \
-                mock.patch.object(auto, 'rapidOCR_img', return_value=result_json, create=True) as ocr:
+                mock.patch.object(auto, 'RapidOCR_img', return_value=result_json, create=True) as ocr:
             matches = auto.OCRImageTextPositions(
                 'window.png',
                 text='确定',
@@ -124,7 +124,7 @@ class RapidOCRApiTest(unittest.TestCase):
         ]
 
         with mock.patch.object(auto.os.path, 'isfile', return_value=True), \
-                mock.patch.object(auto, 'rapidOCR_img', return_value=result_json, create=True):
+                mock.patch.object(auto, 'RapidOCR_img', return_value=result_json, create=True):
             matches = auto.OCRImageTextPositions(
                 'window.png',
                 text='维码巳失效',
@@ -149,7 +149,7 @@ class RapidOCRApiTest(unittest.TestCase):
         ]
 
         with mock.patch.object(auto.os.path, 'isfile', return_value=True), \
-                mock.patch.object(auto, 'rapidOCR_img', return_value=result_json, create=True):
+                mock.patch.object(auto, 'RapidOCR_img', return_value=result_json, create=True):
             matches = auto.OCRImageTextPositions(
                 'window.png',
                 text='维码巳失效',

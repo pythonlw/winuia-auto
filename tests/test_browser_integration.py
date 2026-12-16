@@ -160,37 +160,37 @@ class BrowserIntegrationTest(unittest.TestCase):
         cls.server_thread.join(timeout=5)
 
     def test_factory_navigation_and_document_accessibility(self):
-        self.assertIsNotNone(self.browser.get_current_document())
-        self.assertIn('first', self.browser.get_all_text().lower())
-        self.assertTrue(any(link.Name == 'Second' for link in self.browser.get_all_links()))
+        self.assertIsNotNone(self.browser.GetCurrentDocument())
+        self.assertIn('first', self.browser.GetAllText().lower())
+        self.assertTrue(any(link.Name == 'Second' for link in self.browser.GetAllLinks()))
         self.assertTrue(
-            self.browser.navigate(
+            self.browser.Navigate(
                 self.base_url.replace('/first', '/second'),
                 timeout=15,
                 interval=0.2,
                 stable_samples=2,
             )
         )
-        self.assertIn('/second', self.browser.get_current_url())
+        self.assertIn('/second', self.browser.GetCurrentUrl())
         self.assertTrue(
-            self.browser.back(
+            self.browser.Back(
                 timeout=15,
                 interval=0.2,
                 stable_samples=2,
             )
         )
-        self.assertIn('/first', self.browser.get_current_url())
+        self.assertIn('/first', self.browser.GetCurrentUrl())
         self.assertTrue(
-            self.browser.forward(
+            self.browser.Forward(
                 timeout=15,
                 interval=0.2,
                 stable_samples=2,
             )
         )
-        self.assertIn('/second', self.browser.get_current_url())
+        self.assertIn('/second', self.browser.GetCurrentUrl())
         started_at = time.monotonic()
         self.assertFalse(
-            self.browser.forward(
+            self.browser.Forward(
                 timeout=15,
                 interval=0.2,
                 stable_samples=2,
@@ -199,16 +199,16 @@ class BrowserIntegrationTest(unittest.TestCase):
         )
         self.assertLess(time.monotonic() - started_at, 2)
         self.assertTrue(
-            self.browser.back(
+            self.browser.Back(
                 timeout=15,
                 interval=0.2,
                 stable_samples=2,
             )
         )
-        self.assertIn('/first', self.browser.get_current_url())
+        self.assertIn('/first', self.browser.GetCurrentUrl())
         javascript_title = '{} JS Complete'.format(_TITLE)
         self.assertTrue(
-            self.browser.execute_javascript(
+            self.browser.ExecuteJavascript(
                 "document.title = '{}'; void 0".format(javascript_title)
             )
         )
@@ -220,7 +220,7 @@ class BrowserIntegrationTest(unittest.TestCase):
 
         console_title = '{} Console JS Complete'.format(_TITLE)
         self.assertTrue(
-            self.browser.execute_javascript(
+            self.browser.ExecuteJavascript(
                 "(() => {{ document.title = '{}'; }})();".format(console_title),
                 method='console',
                 console_open_wait=1,
@@ -234,7 +234,7 @@ class BrowserIntegrationTest(unittest.TestCase):
 
         started_at = time.monotonic()
         self.assertTrue(
-            self.browser.reload(
+            self.browser.Reload(
                 timeout=15,
                 interval=0.2,
                 stable_samples=2,

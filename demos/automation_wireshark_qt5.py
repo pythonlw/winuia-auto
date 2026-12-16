@@ -44,7 +44,7 @@ def walk():
     tree = wiresharkWindow.TreeControl(searchDepth=4, ClassName='PacketList', Name='Packet list')
     rect = tree.BoundingRectangle
     tree.Click(y=50, waitTime=0.1)
-    auto.SendKeys('{Home}', waitTime=0.1)
+    auto.SendKey('{Home}', waitTime=0.1)
     columnCount = 0
     treeItemCount = 0
     for item, depth in auto.WalkControl(tree):
@@ -58,7 +58,7 @@ def walk():
             treeItemCount += 1
             auto.Logger.Write(item.Name + ' ')
             if item.BoundingRectangle.bottom >= rect.bottom:
-                auto.SendKeys('{PageDown}', waitTime=0.1)
+                auto.SendKey('{PageDown}', waitTime=0.1)
         if auto.IsKeyPressed(auto.Keys.VK_F12):
             auto.Logger.WriteLine('\nF12 pressed', auto.ConsoleColor.Yellow)
             break

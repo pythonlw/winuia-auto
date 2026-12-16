@@ -412,7 +412,7 @@ class InputToolTests(unittest.TestCase):
     def setUp(self):
         self.tools = load_tools()
         self.keys_sent = []
-        patcher_send = mock.patch("winuia.SendKeys", side_effect=self.keys_sent.append)
+        patcher_send = mock.patch("winuia.SendKey", side_effect=self.keys_sent.append)
         patcher_hotkey = mock.patch("winuia.Press_Hotkey", return_value=None)
         self.addCleanup(patcher_hotkey.stop)
         self.addCleanup(patcher_send.stop)
@@ -688,20 +688,20 @@ class BrowserAndVisualTests(unittest.TestCase):
     def test_private_hosts_can_be_allowed_explicitly(self):
         from winuia.mcp.tools import browser
         facade = mock.Mock()
-        facade.navigate.return_value = True
-        facade.get_current_url.return_value = "http://localhost:8080/"
+        facade.Navigate.return_value = True
+        facade.GetCurrentUrl.return_value = "http://localhost:8080/"
         with mock.patch.object(browser, "_browser", return_value=facade):
             result = json.loads(self.tools["browser_navigate"](
                 "http://localhost:8080/", allow_private=True))
         self.assertTrue(result["ok"])
-        facade.navigate.assert_called_once()
+        facade.Navigate.assert_called_once()
 
     def test_browser_state_reads_url_title_and_document(self):
         from winuia.mcp.tools import browser
         facade = mock.Mock()
-        facade.get_current_url.return_value = "https://example.com/"
+        facade.GetCurrentUrl.return_value = "https://example.com/"
         facade.window.Name = "Example"
-        facade.get_current_document.return_value = object()
+        facade.GetCurrentDocument.return_value = object()
         with mock.patch.object(browser, "_browser", return_value=facade):
             result = json.loads(self.tools["browser_state"]())
         self.assertEqual(result["current_url"], "https://example.com/")
@@ -711,12 +711,12 @@ class BrowserAndVisualTests(unittest.TestCase):
     def test_browser_tab_navigation_tools_call_the_facade(self):
         from winuia.mcp.tools import browser
         facade = mock.Mock()
-        facade.get_current_url.return_value = "https://example.com/"
-        facade.back.return_value = True
-        facade.forward.return_value = True
-        facade.reload.return_value = True
-        facade.select_tab.return_value = True
-        facade.new_tab.return_value = True
+        facade.GetCurrentUrl.return_value = "https://example.com/"
+        facade.Back.return_value = True
+        facade.Forward.return_value = True
+        facade.Reload.return_value = True
+        facade.SwitchToTabByName.return_value = True
+        facade.NewTab.return_value = True
         with mock.patch.object(browser, "_browser", return_value=facade):
             back = json.loads(self.tools["browser_back"](timeout=2))
             forward = json.loads(self.tools["browser_forward"](timeout=2))
@@ -728,7 +728,7 @@ class BrowserAndVisualTests(unittest.TestCase):
         self.assertTrue(reloaded["ok"])
         self.assertTrue(selected["ok"])
         self.assertTrue(opened["ok"])
-        facade.select_tab.assert_called_once_with(1)
+        facade.SwitchToTabByName.assert_called_once_with(1)
 
     def test_browser_close_and_javascript_require_explicit_confirmation(self):
         close = json.loads(self.tools["browser_close_tab"](index=0))
@@ -741,8 +741,8 @@ class BrowserAndVisualTests(unittest.TestCase):
     def test_page_text_reports_truncation_from_the_clamped_limit(self):
         from winuia.mcp.tools import browser
         facade = mock.Mock()
-        facade.get_all_text.return_value = "x" * 500
-        facade.get_current_url.return_value = "https://example.com"
+        facade.GetAllText.return_value = "x" * 500
+        facade.GetCurrentUrl.return_value = "https://example.com"
         with mock.patch.object(browser, "_browser", return_value=facade):
             short = json.loads(self.tools["browser_page_text"]("chrome", "", 200))
             long = json.loads(self.tools["browser_page_text"]("chrome", "", 50000))

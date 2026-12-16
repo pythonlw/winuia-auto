@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from typing import Any, Dict, List, Optional, Pattern, Union
-
+import time
 from . import winuia as auto
 
 
@@ -35,9 +35,11 @@ class NonUIAWindow:
             if self.title_keyword is None and self.class_name is None:
                 raise ValueError('Provide hwnd, title_keyword, or class_name.')
             hwnd = self._find_hwnd(self.title_keyword, self.class_name)
-
+            if hwnd is None:
+                raise LookupError('No window matched title_keyword={!r}, class_name={!r}.'.format(
+                        self.title_keyword, self.class_name))
         if not isinstance(hwnd, int) or hwnd <= 0 or not auto.IsWindow(hwnd):
-            raise RuntimeError('Invalid window handle or target window does not exist.')
+            raise ValueError('Invalid window handle: {!r}'.format(hwnd))
         self.hwnd = hwnd
         self._update_rect()
 
@@ -61,8 +63,7 @@ class NonUIAWindow:
         for info in auto.GetAllTopLevelWindowInfos(visibleOnly=False):
             currentTitle = info['title']
             currentClass = info['className']
-            if class_name is not None and not (
-                    currentClass == class_name or class_name in currentClass):
+            if class_name is not None and class_name not in currentClass:
                 continue
             if title_keyword is not None and not (
                     currentTitle == title_keyword or title_keyword in currentTitle):
@@ -102,8 +103,6 @@ class NonUIAWindow:
         windows = []
         for info in auto.GetAllTopLevelWindowInfos(
                 visibleOnly=visibleOnly, includeOwned=includeOwned):
-            if visibleOnly and not info['visible']:
-                continue
             if title is not None and info['title'] != title:
                 continue
             if titlePattern is not None and not titlePattern.search(info['title']):
@@ -239,16 +238,16 @@ class NonUIAWindow:
     def minimize(self) -> bool:
         """最小化窗口。"""
         self._ensure_window_management_permission()
-        result = auto.ShowWindow(self.hwnd, auto.SW.Minimize)
+        auto.ShowWindow(self.hwnd, auto.SW.Minimize)
         self._update_rect()
-        return bool(result and self.exists())
+        return self.exists() and self.is_minimized()
 
     def maximize(self) -> bool:
         """最大化窗口。"""
         self._ensure_window_management_permission()
-        result = auto.ShowWindow(self.hwnd, auto.SW.Maximize)
+        auto.ShowWindow(self.hwnd, auto.SW.Maximize)
         self._update_rect()
-        return bool(result and self.exists())
+        return self.exists() and self.is_maximized()
 
     def move_resize(self, x: int, y: int, width: int, height: int,
                     repaint: bool = True) -> bool:
@@ -265,20 +264,24 @@ class NonUIAWindow:
         self._update_rect()
         return bool(result and self.exists())
 
-    def close(self, terminateProcess: bool = False,
-              killProcessTree: bool = False) -> bool:
+    def close(self, terminateProcess: bool = False, killProcessTree: bool = False, waitTime: float = auto.OPERATION_WAIT_TIME) -> bool:
         """
-        关闭窗口；可选强制结束所属进程或其子进程树。
-
-        terminateProcess=False 时只发送 WM_CLOSE，保持原有行为。
-        terminateProcess=True 时强制结束窗口所属进程；
-        killProcessTree=True 时同时结束该进程的全部子进程。
+        关闭窗口。terminateProcess=True 时先礼貌请求关闭，
+        等待 waitTime 秒仍未退出才强制结束进程。
         """
+        if killProcessTree and not terminateProcess:
+            raise ValueError('killProcessTree requires terminateProcess=True.')
         self._ensure_window_management_permission()
         processId = self.get_process_id() if terminateProcess else 0
         closeRequested = auto.PostMessage(self.hwnd, _WM_CLOSE, 0, 0)
         if not terminateProcess:
             return closeRequested
+
+        deadline = time.monotonic() + max(0.0, waitTime)
+        while time.monotonic() < deadline and self.exists():
+            time.sleep(0.05)
+        if not self.exists():
+            return True  # 已优雅退出
         if not processId:
             return False
         if killProcessTree:
@@ -286,18 +289,16 @@ class NonUIAWindow:
         return auto.TerminateProcess(processId)
 
     def click(self, x: int, y: int, waitTime: float = auto.OPERATION_WAIT_TIME,
-              activate: bool = True) -> None:
-        """点击窗口内相对坐标点。"""
+              activate: bool = True, **clickKwargs) -> None:
+        """点击窗口内相对坐标点。clickKwargs 透传给 auto.Click。"""
         if activate:
             self.activate(waitTime=0)
         rect = self._require_rect()
         if x < 0 or y < 0 or x >= rect.width() or y >= rect.height():
             raise ValueError('Relative click point is outside the window bounds.')
-        auto.Click(rect.left + x, rect.top + y, waitTime)
+        auto.Click(rect.left + x, rect.top + y, waitTime, **clickKwargs)
 
-    def click_screen(self, x: int, y: int,
-                     waitTime: float = auto.OPERATION_WAIT_TIME,
-                     activate: bool = True) -> None:
+    def click_screen(self, x: int, y: int, waitTime: float = auto.OPERATION_WAIT_TIME, activate: bool = True) -> None:
         """点击窗口范围内的屏幕绝对坐标点。"""
         if activate:
             self.activate(waitTime=0)
@@ -306,9 +307,7 @@ class NonUIAWindow:
             raise ValueError('Screen click point is outside the window bounds.')
         auto.Click(x, y, waitTime)
 
-    def click_ratio(self, ratioX: float = 0.5, ratioY: float = 0.5,
-                    waitTime: float = auto.OPERATION_WAIT_TIME,
-                    activate: bool = True) -> None:
+    def click_ratio(self, ratioX: float = 0.5, ratioY: float = 0.5, waitTime: float = auto.OPERATION_WAIT_TIME, activate: bool = True) -> None:
         """按窗口宽高比例点击，比例范围为 0.0 到 1.0。"""
         if not 0 <= ratioX <= 1 or not 0 <= ratioY <= 1:
             raise ValueError('Click ratios must be between 0.0 and 1.0.')
@@ -317,12 +316,11 @@ class NonUIAWindow:
         y = int((rect.height() - 1) * ratioY)
         self.click(x, y, waitTime=waitTime, activate=activate)
 
-    def send_keys(self, text: str, interval: float = 0.01,
-                  waitTime: float = auto.OPERATION_WAIT_TIME,
-                  charMode: bool = True, **kwargs: Any) -> None:
+    def send_key(self, text: str, interval: float = 0.01, waitTime: float = auto.OPERATION_WAIT_TIME,
+                 charMode: bool = True, **kwargs: Any) -> None:
         """激活窗口后输入文本。"""
         self.activate(waitTime=0)
-        auto.SendKeys(
+        auto.SendKey(
             text,
             interval=interval,
             waitTime=waitTime,
@@ -330,15 +328,12 @@ class NonUIAWindow:
             **kwargs
         )
 
-    def press_hotkey(self, *keys: Any,
-                     waitTime: float = auto.OPERATION_WAIT_TIME) -> None:
+    def press_hotkey(self, *keys: Any, waitTime: float = auto.OPERATION_WAIT_TIME) -> None:
         """激活窗口后按下组合键。"""
         self.activate(waitTime=waitTime)
         auto.Press_Hotkey(*keys)
 
-    def to_bitmap(self, offscreen: bool = True,
-                  fallbackToScreen: bool = True,
-                  fullContent: bool = True):
+    def to_bitmap(self, offscreen: bool = True, fallbackToScreen: bool = True, fullContent: bool = True):
         """截取当前窗口内容，返回 Bitmap。"""
         self._update_rect()
         return auto.CaptureWindowToBitmap(
@@ -348,56 +343,39 @@ class NonUIAWindow:
             fullContent=fullContent,
         )
 
-    def screenshot(self, savePath: str, offscreen: bool = True,
-                   fallbackToScreen: bool = True,
-                   fullContent: bool = True) -> bool:
+    def screenshot(self, savePath: str, offscreen: bool = True, fallbackToScreen: bool = True, fullContent: bool = True) -> bool:
         """截取当前窗口内容并保存为图片文件。"""
-        bitmap = self.to_bitmap(
-            offscreen=offscreen,
-            fallbackToScreen=fallbackToScreen,
-            fullContent=fullContent,
-        )
+        bitmap = self.to_bitmap(offscreen=offscreen, fallbackToScreen=fallbackToScreen, fullContent=fullContent)
         if not bitmap:
             return False
         with bitmap:
             return bitmap.ToFile(savePath)
 
-    def find_image(self, imagePath: Any, confidence: float = 0.9,
-                   grayscale: bool = True, multiScale: bool = False,
-                   maxScaleDiff: float = 0.3, scaleStep: float = 0.05,
-                   scaleFactor: Optional[float] = None):
+    def find_image(self, imagePath: Any, confidence: float = 0.9, grayscale: bool = True, multiScale: bool = False,
+                   maxScaleDiff: float = 0.3, scaleStep: float = 0.05, scaleFactor: Optional[float] = None):
         """在窗口范围内查找图片。"""
-        return auto.FindImageOnScreen(
-            imagePath,
-            confidence=confidence,
-            region=self._image_region(),
-            grayscale=grayscale,
-            multiScale=multiScale,
-            maxScaleDiff=maxScaleDiff,
-            scaleStep=scaleStep,
-            scaleFactor=scaleFactor,
-        )
+        return auto.FindImageOnScreen(imagePath, confidence=confidence, region=self._image_region(),
+            grayscale=grayscale, multiScale=multiScale, maxScaleDiff=maxScaleDiff, scaleStep=scaleStep,
+            scaleFactor=scaleFactor)
 
-    def wait_image(self, imagePath: Any,
-                   timeout: float = auto.TIME_OUT_SECOND,
-                   interval: float = auto.SEARCH_INTERVAL,
-                   confidence: float = 0.9, grayscale: bool = True,
-                   multiScale: bool = False, maxScaleDiff: float = 0.3,
-                   scaleStep: float = 0.05,
-                   scaleFactor: Optional[float] = None):
-        """等待窗口范围内出现图片。"""
-        return auto.WaitImageAppear(
-            imagePath,
-            timeout=timeout,
-            interval=interval,
-            confidence=confidence,
-            region=self._image_region(),
-            grayscale=grayscale,
-            multiScale=multiScale,
-            maxScaleDiff=maxScaleDiff,
-            scaleStep=scaleStep,
-            scaleFactor=scaleFactor,
-        )
+    def wait_image(self, imagePath: Any, timeout: float = auto.TIME_OUT_SECOND, interval: float = auto.SEARCH_INTERVAL,
+                   confidence: float = 0.9, grayscale: bool = True, multiScale: bool = False, maxScaleDiff: float = 0.3,
+                   scaleStep: float = 0.05, scaleFactor: Optional[float] = None):
+        """等待窗口范围内出现图片（每次轮询重新读取窗口区域）。"""
+        deadline = time.monotonic() + timeout
+        while True:
+            match = auto.FindImageOnScreen(imagePath, confidence=confidence,
+                region=self._image_region(),
+                grayscale=grayscale, multiScale=multiScale,
+                maxScaleDiff=maxScaleDiff, scaleStep=scaleStep,
+                scaleFactor=scaleFactor,
+            )
+            if match:
+                return match
+            remain = deadline - time.monotonic()
+            if remain <= 0:
+                return None
+            time.sleep(min(remain, interval))
 
     def click_image(self, imagePath: Any,
                     timeout: float = auto.TIME_OUT_SECOND,

@@ -80,6 +80,8 @@ setup(
         "Programming Language :: Python :: 3.11",
         "Programming Language :: Python :: 3.12",
         "Programming Language :: Python :: 3.13",
+        "Programming Language :: Python :: 3.14",
+        "Programming Language :: Python :: 3.15",
     ],
     install_requires=requires,
     extras_require={
@@ -91,9 +93,9 @@ setup(
         # are only deployed to an agent skill directory when you ask for them:
         #   pip install "winuia-auto[skills]" && winuia-skills
         'skills': [],
-        'visual': ['Pillow>=10.0.0', 'numpy>=1.24.0',],
+        'visual': ['Pillow>=12.0.0', 'numpy>=2.2.6',],
         'input-fallback': [],
-        'ocr': ['rapidocr>=3.9.0', 'rapidfuzz>=3.0.0', 'onnxruntime>=1.28.0', 'opencv-python>=4.8.0',],
+        'ocr': ['rapidocr>=3.9.0', 'rapidfuzz>=3.0.0', 'onnxruntime>=1.23.2', 'opencv-python>=4.8.0',],
         'dev': ['build>=1.2.0', 'rapidfuzz>=3.0.0', 'twine>=5.0.0', 'wheel>=0.42.0'],
     },
     cmdclass=cmdclass,
